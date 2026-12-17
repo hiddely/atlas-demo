@@ -1,0 +1,20 @@
+{
+  "model": {
+    "id": "BAAI/bge-small-en-v1.5",
+    "browser_id": "Xenova/bge-small-en-v1.5",
+    "pooling": "cls",
+    "normalize": true,
+    "query_prefix": ""
+  },
+  "pca": {
+    "file": "pca.f32",
+    "in_dim": 384,
+    "out_dim": 128,
+    "sha256": "fc86aae9b3c3d5c75db18b2154053e78d3bc11b640d93180fe3098ccda9b6ffe"
+  },
+  "quant": {
+    "lo": -0.6872721910476685,
+    "hi": 0.7217703461647034,
+    "bits": 8
+  }
+}

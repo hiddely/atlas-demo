@@ -1,0 +1,40 @@
+{
+  "corpus": {
+    "source": "English Wikipedia, Vital Articles",
+    "license": "CC BY-SA 4.0",
+    "articles": 999,
+    "chunks": 39289,
+    "snapshot_sha256": "64eb5a289b9d2ca3cae74aa62ac15a760e44fb26141ce9a57add4802a30eec6c",
+    "latest_revision": "2026-12-17T11:21:59Z",
+    "oldest_revision": "2026-07-31T18:45:36Z"
+  },
+  "embeddings": {
+    "rows": 39289,
+    "dim": 128,
+    "float_sha256": "e4179bdf85e89aa4daa0cde3be87c0356ec65c79fc13798a75b05bda4f896e38"
+  },
+  "chunk_tree": {
+    "root": "2239c14db33a48efee3759c798229adffa08aec879856c2b45d4d4a898edc360",
+    "leaves": 39289,
+    "chunks_sha256": "8b096c3e681f031453d2364a7079562d7d6546c5995a3eb44e223cd9ffe8a0d8"
+  },
+  "model": {
+    "id": "BAAI/bge-small-en-v1.5",
+    "browser_id": "Xenova/bge-small-en-v1.5",
+    "pooling": "cls",
+    "normalize": true,
+    "query_prefix": ""
+  },
+  "pca": {
+    "file": "pca.f32",
+    "in_dim": 384,
+    "out_dim": 128,
+    "sha256": "fc86aae9b3c3d5c75db18b2154053e78d3bc11b640d93180fe3098ccda9b6ffe"
+  },
+  "quant": {
+    "lo": -0.6872721910476685,
+    "hi": 0.7217703461647034,
+    "bits": 8
+  },
+  "graph_bin_sha256": "0a7c74ee5c14d9f195e84a3e6fe6dc817ed0a9ebdc0cab9e8f57f38e84b0d151"
+}

@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas: verifiable search over Wikipedia</title>
+<style>
+  :root {
+    --bg: #faf9f6; --panel: #ffffff; --ink: #1c1b19; --muted: #6b6860; --line: #e4e1d9;
+    --accent: #1f6f4a; --accent-bg: #e9f3ed; --warn: #8a5a00; --warn-bg: #fbf3df; --bad: #a3271f; --link: #1a4f8b;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151514; --panel: #1d1d1b; --ink: #ecebe6; --muted: #9c9a92; --line: #33322e;
+      --accent: #6cc394; --accent-bg: #1b2b22; --warn: #e0b45a; --warn-bg: #2c2516; --bad: #f08a80; --link: #8db9ee;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); }
+  main { max-width: 780px; margin: 0 auto; padding: 56px 20px 80px; }
+  h1 { font: 600 34px/1.15 var(--serif); margin: 0 0 8px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0 0 28px; max-width: 60ch; }
+  a { color: var(--link); }
+  button { font: inherit; color: inherit; cursor: pointer; }
+
+  form { display: flex; gap: 8px; }
+  #q { flex: 1; min-width: 0; font: 17px var(--sans); padding: 12px 14px; color: var(--ink); background: var(--panel);
+       border: 1px solid var(--line); border-radius: 8px; outline: none; }
+  #q:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+  #go { padding: 0 20px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); font-weight: 600; }
+  #go:disabled { opacity: .45; cursor: default; }
+  #status { min-height: 22px; margin: 8px 2px 0; font-size: 13px; color: var(--muted); }
+  #status.bad { color: var(--bad); }
+  #commit { margin: 14px 2px 0; font-size: 13px; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+  #commit code { font: 12px var(--mono); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; word-break: break-all; }
+  .linkish { background: none; border: 0; padding: 0; color: var(--link); font-size: inherit; }
+  .bar { height: 3px; background: var(--line); border-radius: 2px; margin-top: 6px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+
+  .examples { margin: 14px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  .examples span { font-size: 13px; color: var(--muted); align-self: center; margin-right: 2px; }
+  .chip { font-size: 13.5px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }
+  .chip:hover { border-color: var(--accent); }
+
+  #proof { margin-top: 30px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  #proof[hidden], #results[hidden] { display: none; }
+  .verdict { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 14px 16px; }
+  .badge { font-weight: 600; color: var(--accent); background: var(--accent-bg); padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
+  .badge.bad { color: var(--bad); background: transparent; border: 1px solid var(--bad); }
+  .badge.busy { color: var(--muted); background: transparent; border: 1px dashed var(--line); font-weight: 500; }
+  .verdict .facts { color: var(--muted); font-size: 14px; }
+  .verdict button { margin-left: auto; background: none; border: 0; color: var(--link); font-size: 14px; padding: 0; }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); }
+  .steps div { padding: 10px 16px; border-right: 1px solid var(--line); }
+  .steps div:last-child { border-right: 0; }
+  .steps b { display: block; font: 600 17px var(--mono); }
+  .steps small { color: var(--muted); font-size: 12.5px; }
+  #details { border-top: 1px solid var(--line); padding: 14px 16px 16px; font-size: 14px; }
+  #details[hidden] { display: none; }
+  #details h3 { font: 600 12px var(--sans); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 0 4px; }
+  #details h3:first-child { margin-top: 0; }
+  #details p { margin: 0 0 6px; }
+  .mono { font: 12px/1.5 var(--mono); color: var(--muted); }
+  .mono.hash { word-break: break-all; }
+  .note { background: var(--warn-bg); color: var(--warn); border-radius: 6px; padding: 8px 10px; margin-top: 12px; font-size: 13.5px; }
+
+  #results { margin-top: 26px; }
+  .result { padding: 18px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 28px 1fr; }
+  .result:first-child { border-top: 0; }
+  .rank { font: 600 14px var(--mono); color: var(--muted); padding-top: 5px; }
+  .head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .head a.title { font: 600 20px/1.25 var(--serif); color: var(--ink); text-decoration: none; }
+  .head a.title:hover { text-decoration: underline; }
+  .section { color: var(--muted); font-size: 14px; }
+  .dist { margin-left: auto; font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
+  .text { margin: 6px 0 0; font: 16px/1.6 var(--serif); overflow-wrap: anywhere; }
+  .text p { margin: 0 0 .6em; }
+  .text h4 { font: 600 13px var(--sans); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: .9em 0 .3em; }
+  .text .ctx, .text h4 { color: var(--muted); }
+  .result:not(.open) .text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .result:not(.open) .text p, .result:not(.open) .text h4 { display: inline; font: inherit; text-transform: none; letter-spacing: 0; color: inherit; }
+  .result:not(.open) .more-ctx { display: none; }
+  .actions { display: flex; gap: 16px; align-items: center; margin-top: 8px; font-size: 13.5px; color: var(--muted); flex-wrap: wrap; }
+  .actions button { background: none; border: 0; padding: 0; color: var(--link); font-size: 13.5px; }
+  .actions button:disabled { color: var(--muted); cursor: default; }
+  .actions .where { margin-left: auto; }
+  footer { margin-top: 44px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  footer p { margin: 0 0 6px; }
+  @media (max-width: 560px) { .steps { grid-template-columns: repeat(2, 1fr); } .steps div:nth-child(2) { border-right: 0; } .steps div:nth-child(-n+2) { border-bottom: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Search Wikipedia, with a proof</h1>
+  <p class="lede">Every answer comes with a zero-knowledge proof that the results are exactly what the search
+    algorithm returns on the committed index, and your browser checks that proof. Your question is embedded
+    locally; only a 128-byte vector is sent.</p>
+
+  <form id="form">
+    <input id="q" type="search" placeholder="Ask something…" autocomplete="off" autofocus>
+    <button id="go" disabled>Search</button>
+  </form>
+  <div id="status">Starting…</div>
+  <div class="bar" id="bar" hidden><i></i></div>
+  <div class="examples" id="examples"><span>Try</span></div>
+  <div id="commit" hidden><span>Index commitment</span><code id="commit-hash"></code><span id="commit-note"></span></div>
+
+  <section id="proof" hidden>
+    <div class="verdict">
+      <span class="badge" id="badge"></span>
+      <span class="facts" id="facts"></span>
+      <button id="toggle" type="button">What was proved?</button>
+    </div>
+    <div class="steps" id="steps"></div>
+    <div id="details" hidden></div>
+  </section>
+
+  <section id="results" hidden></section>
+
+  <footer id="footer"></footer>
+</main>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props);
+  for (const k of kids) e.append(k);
+  return e;
+};
+const EXAMPLES = [
+  'How do plants turn sunlight into chemical energy?',
+  'What caused the fall of the Western Roman Empire?',
+  'How do vaccines protect against disease?',
+  'What happens inside a black hole?',
+  'Who invented the printing press with movable type?',
+  'Why did the dinosaurs go extinct?',
+  'What is natural selection?',
+];
+const dtype = new URLSearchParams(location.search).get('dtype') || 'fp16';
+const status = (s, bad = false) => { $('status').textContent = s; $('status').className = bad ? 'bad' : ''; };
+const ms = (x) => x >= 1000 ? (x / 1000).toFixed(2) + ' s' : x >= 10 ? Math.round(x) + ' ms' : x.toFixed(1) + ' ms';
+const kb = (b) => (b / 1000).toFixed(1) + ' kB';
+
+let embed = null, info = null, busy = false, verifier = null, manifest = null, API = '';
+const hex = (bytes) => Array.from(bytes, (x) => x.toString(16).padStart(2, '0')).join('');
+
+for (const q of EXAMPLES) {
+  $('examples').append(el('button', { className: 'chip', type: 'button', textContent: q, onclick: () => { $('q').value = q; run(); } }));
+}
+$('form').addEventListener('submit', (e) => { e.preventDefault(); run(); });
+$('toggle').addEventListener('click', () => { $('details').hidden = !$('details').hidden; });
+
+function ready() {
+  const ok = embed && verifier && info && info.ready && !busy;
+  $('go').disabled = !ok;
+  if (embed && info && !info.ready) status('The prover is loading its setup…');
+  else if (ok && $('status').dataset.idle !== '0') status(`${manifest.corpus.articles.toLocaleString()} articles, ${info.nodes.toLocaleString()} passages.`);
+  return ok;
+}
+
+async function loadInfo() {
+  for (;;) {
+    try {
+      info = await (await fetch(API + '/api/info')).json();
+      footer();
+      ready();
+      if (info.ready) return;
+    } catch { status('Cannot reach the server.', true); }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+async function loadModel() {
+  const params = await (await fetch('params.json')).json();
+  const buf = new Float32Array(await (await fetch(params.pca.file)).arrayBuffer());
+  const { in_dim: D, out_dim: d } = params.pca, { lo, hi } = params.quant;
+  const mean = buf.subarray(0, D), W = buf.subarray(D);
+  status(`Loading the embedding model (${params.model.browser_id}, ${dtype})…`);
+  $('bar').hidden = false;
+  const { pipeline } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
+  const extractor = await pipeline('feature-extraction', params.model.browser_id, {
+    dtype,
+    progress_callback: (p) => {
+      if (p.status === 'progress' && p.file && p.file.endsWith('.onnx') && p.total) {
+        $('bar').firstElementChild.style.width = (100 * p.loaded / p.total).toFixed(1) + '%';
+        status(`Downloading the embedding model: ${(p.loaded / 1e6).toFixed(0)} of ${(p.total / 1e6).toFixed(0)} MB (kept by your browser afterwards)`);
+      }
+    },
+  });
+  $('bar').hidden = true;
+  // Centre, project, normalise, then the corpus's affine map onto bytes: the pipeline's quantisation.
+  embed = async (text) => {
+    const out = await extractor(params.model.query_prefix + text, { pooling: params.model.pooling, normalize: params.model.normalize });
+    const e = out.data, p = new Float64Array(d);
+    for (let i = 0; i < D; i++) { const x = e[i] - mean[i]; if (x !== 0) for (let j = 0; j < d; j++) p[j] += x * W[i * d + j]; }
+    let s = 0; for (const x of p) s += x * x; s = Math.sqrt(s) || 1;
+    return Array.from(p, (x) => Math.min(255, Math.max(0, Math.round((x / s - lo) * 255 / (hi - lo)))));
+  };
+  ready();
+}
+
+// The verifier (verifier.wasm) and the key it checks proofs against (vk.bin) ship with this page, not with the answer.
+async function loadVerifier() {
+  let ex;
+  const env = {
+    atlas_random: (p, n) => { for (let o = 0; o < n; o += 65536) crypto.getRandomValues(new Uint8Array(ex.memory.buffer, p + o, Math.min(65536, n - o))); },
+    atlas_log: (p, n) => console.warn('[verifier]', new TextDecoder().decode(new Uint8Array(ex.memory.buffer, p, n))),
+  };
+  const [wasm, vk] = await Promise.all([
+    fetch('verifier.wasm').then((r) => r.arrayBuffer()).then((b) => WebAssembly.instantiate(b, { env })),
+    fetch('vk.bin').then((r) => { if (!r.ok) throw new Error('no verifier key'); return r.arrayBuffer(); }).then((b) => new Uint8Array(b)),
+  ]);
+  ex = wasm.instance.exports;
+  const put = (bytes) => { const p = ex.atlas_alloc(bytes.length); new Uint8Array(ex.memory.buffer, p, bytes.length).set(bytes); return [p, bytes.length]; };
+  const [kp, kn] = put(vk);
+  if (ex.atlas_load_key(kp, kn) !== 1) throw new Error('the verifier key does not decode');
+  ex.atlas_free(kp, kn);
+  const commitment = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', vk)));
+  verifier = {
+    commitment, keyBytes: vk.length,
+    entry: [Number(ex.atlas_key_field(0)), Number(ex.atlas_key_field(1))],
+    // Does `proof` show that searching for `query` returns exactly `topK`, from the key's entry point?
+    verify(query, topK, proof) {
+      const bufs = [put(Uint8Array.from(query)), put(new Uint8Array(Uint32Array.from(topK).buffer)), put(proof)];
+      let ok = false;
+      try { ok = ex.atlas_verify(bufs[0][0], query.length, bufs[1][0], topK.length, bufs[2][0], proof.length) === 1; }
+      catch (e) { console.warn('[verifier]', e); }
+      bufs.forEach(([p, n]) => ex.atlas_free(p, n));
+      return ok;
+    },
+  };
+  $('commit-hash').textContent = commitment;
+  $('commit-note').textContent = `SHA-256 of the ${kb(vk.length)} verifier key your browser checks proofs against`;
+  $('commit').hidden = false;
+  ready();
+}
+
+const wikiUrl = (c) => {
+  const title = encodeURIComponent(c.title.replace(/ /g, '_'));
+  const anchor = c.section ? encodeURIComponent(c.section.replace(/ /g, '_')) : '';
+  // A few words from inside one sentence: footnote markers on the rendered page sit after punctuation.
+  let quote = '';
+  for (const line of c.text.split('\n')) {
+    if (/^==.*==\s*$/.test(line.trim())) continue;
+    for (const sentence of line.split(/[.!?;:,()"]/)) {
+      const words = sentence.trim().split(/\s+/).slice(1, 9);
+      if (words.length >= 5) { quote = words.join(' '); break; }
+    }
+    if (quote) break;
+  }
+  return `https://en.wikipedia.org/w/index.php?title=${title}&oldid=${c.revid}#${anchor}` + (quote ? `:~:text=${encodeURIComponent(quote).replace(/-/g, '%2D')}` : '');
+};
+
+// Consecutive passages of one article as paragraphs and headings. Passages are cut at token boundaries, so
+// they are joined before splitting into lines; text outside the retrieved passage is marked as context.
+function render(parts, main) {
+  const frag = document.createDocumentFragment();
+  const full = parts.map((c) => c.text).join('');
+  const from = parts.slice(0, parts.indexOf(main)).reduce((n, c) => n + c.text.length, 0), to = from + main.text.length;
+  const last = parts[parts.length - 1];
+  let at = 0, first = true;
+  for (const line of full.split('\n')) {
+    const start = at; at += line.length + 1;
+    if (!line.trim()) continue;
+    const h = line.trim().match(/^==+\s*(.*?)\s*==+$/);
+    const node = el(h ? 'h4' : 'p');
+    if (h) node.textContent = h[1];
+    else {
+      const cuts = [0, from - start, to - start, line.length].map((x) => Math.min(line.length, Math.max(0, x)));
+      if (first && parts[0].index > 0) node.append('… ');
+      for (let i = 0; i < 3; i++) if (cuts[i + 1] > cuts[i]) node.append(el('span', { className: i === 1 ? '' : 'ctx', textContent: line.slice(cuts[i], cuts[i + 1]) }));
+    }
+    first = false;
+    frag.append(node, ' ');
+  }
+  if (last.index + 1 < last.of && frag.lastElementChild) frag.lastElementChild.append(' …');
+  return frag;
+}
+
+function resultCard(c, rank) {
+  const parts = [c]; // the passages shown, in article order
+  const text = el('div', { className: 'text' }, render(parts, c));
+  const card = el('article', { className: 'result' });
+  const where = el('span', { className: 'where' });
+  const more = el('button', { type: 'button', textContent: 'Show full passage' });
+  const earlier = el('button', { type: 'button', className: 'more-ctx', textContent: '↑ Earlier text' });
+  const later = el('button', { type: 'button', className: 'more-ctx', textContent: '↓ Later text' });
+  const refresh = () => {
+    const lo = parts[0], hi = parts[parts.length - 1];
+    earlier.disabled = lo.index === 0; later.disabled = hi.index + 1 === hi.of;
+    where.textContent = parts.length === 1 ? `passage ${c.index + 1} of ${c.of}` : `passages ${lo.index + 1}–${hi.index + 1} of ${c.of}`;
+  };
+  more.onclick = () => { more.textContent = card.classList.toggle('open') ? 'Collapse' : 'Show full passage'; };
+  const extend = async (dir) => {
+    const edge = dir < 0 ? parts[0] : parts[parts.length - 1];
+    const ctx = await (await fetch(API + '/api/context/' + edge.chunk_id)).json();
+    const add = dir < 0 ? ctx.prev : ctx.next;
+    if (!add) return;
+    if (dir < 0) parts.unshift(add); else parts.push(add);
+    text.replaceChildren(render(parts, c));
+    refresh();
+  };
+  earlier.onclick = () => extend(-1);
+  later.onclick = () => extend(1);
+  refresh();
+  card.append(
+    el('div', { className: 'rank', textContent: rank }),
+    el('div', {},
+      el('div', { className: 'head' },
+        el('a', { className: 'title', href: wikiUrl(c), target: '_blank', rel: 'noopener', textContent: c.title }),
+        el('span', { className: 'section', textContent: c.section }),
+        el('span', { className: 'dist', title: 'Squared distance between the 8-bit query and passage vectors', textContent: 'd² = ' + c.dist.toLocaleString() })),
+      text,
+      el('div', { className: 'actions' }, more, earlier, later,
+        el('a', { href: wikiUrl(c), target: '_blank', rel: 'noopener', textContent: 'Open in Wikipedia ↗' }), where)));
+  return card;
+}
+
+function showProof(r, embedMs, check) {
+  const p = r.proof, t = r.timing;
+  $('badge').className = check.ok ? 'badge' : 'badge bad';
+  $('badge').textContent = check.ok ? '✓ Proof verified in your browser' : '✗ Proof rejected by your browser';
+  $('facts').textContent = check.ok ? `${kb(p.bytes)} proof for ${r.results.length} results` : check.why;
+  $('steps').replaceChildren(...[
+    ['Embed', embedMs, 'in your browser'], ['Search', t.search_ms, 'server'],
+    ['Prove', p.prove_ms, t.wait_ms > 50 ? `server, after ${ms(t.wait_ms)} in line` : 'server'], ['Verify', check.ms, 'in your browser'],
+  ].map(([name, v, where]) => el('div', {}, el('small', { textContent: name }), el('b', { textContent: ms(v) }), el('small', { textContent: where }))));
+
+  const b = info.budget, m = manifest;
+  const linkish = (text, onclick) => el('button', { type: 'button', className: 'linkish', textContent: text, onclick });
+  const download = linkish(`Download the proof (${kb(p.bytes)})`, () => {
+    const a = el('a', { href: URL.createObjectURL(new Blob([check.proof])), download: 'atlas-proof.bin' });
+    a.click(); URL.revokeObjectURL(a.href);
+  });
+  // The same check on an answer the server did not give: the first two results swapped.
+  const forged = el('span', {});
+  const forge = linkish('Check a forged answer', () => {
+    const swapped = r.public.top_k.slice(); [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
+    const t0 = performance.now(), ok = verifier.verify(check.query, swapped, check.proof);
+    forged.textContent = ok ? ' The swapped results were accepted, which should not happen.'
+      : ` With the first two results swapped, the same proof is rejected (${ms(performance.now() - t0)}).`;
+  });
+  $('details').replaceChildren(
+    el('h3', { textContent: 'Statement' }),
+    el('p', { textContent: `Running the fixed-budget HNSW search (greedy descent of ${b.kg} steps, then ${b.kb} beam steps of width ${b.ef}) for the query vector below, from the index's entry point, on the committed graph of ${info.nodes.toLocaleString()} passages, yields exactly these ${b.top_k} passage ids in this order.` }),
+    el('h3', { textContent: 'Public inputs' }),
+    el('p', { textContent: 'Query vector (128 bytes, computed in your browser):' }),
+    el('p', { className: 'mono', textContent: check.query.map((x) => x.toString(16).padStart(2, '0')).join(' ') }),
+    el('p', { textContent: `Entry point: passage ${verifier.entry[0] - 1} on layer ${verifier.entry[1]} (fixed by the verifier key). Results: passages ${r.public.top_k.map((x) => x ? x - 1 : '∅').join(', ')}.` }),
+    el('h3', { textContent: 'Commitments' }),
+    el('p', { textContent: `Index commitment (SHA-256 of the verifier key, which holds the commitments to the embedding and graph tables):` }),
+    el('p', { className: 'mono hash', textContent: verifier.commitment }),
+    el('p', { textContent: `Corpus: ${m.corpus.articles.toLocaleString()} articles (${m.corpus.source}), revisions up to ${m.corpus.latest_revision.slice(0, 10)}. Merkle root over the passage texts:` }),
+    el('p', { className: 'mono hash', textContent: m.chunk_tree.root }),
+    el('p', {}, download, ' · ', forge, forged),
+    el('div', { className: 'note', textContent: 'Development build. Your browser verified which passage ids the search returns. The text shown for each id comes from the server and is not yet checked against the Merkle root.' + (info.srs === 'toy' ? ' The setup uses a development SRS with a known trapdoor, under which proofs can be forged.' : '') }),
+  );
+  $('proof').hidden = false;
+}
+
+async function run() {
+  const text = $('q').value.trim();
+  if (!text || !ready()) return;
+  busy = true; $('status').dataset.idle = '0'; ready();
+  status('Embedding, searching and proving…');
+  $('proof').hidden = false; $('details').hidden = true;
+  $('badge').className = 'badge busy'; $('badge').textContent = 'Proving…'; $('facts').textContent = ''; $('steps').replaceChildren();
+  try {
+    const t0 = performance.now();
+    const q = await embed(text);
+    const embedMs = performance.now() - t0;
+    const res = await fetch(API + '/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q }) });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || res.statusText);
+    // Verify with the vector computed here, never one echoed by the server; the passages shown must be
+    // the proof's public results, in order.
+    const proof = Uint8Array.from(atob(r.proof.base64), (ch) => ch.charCodeAt(0));
+    const t1 = performance.now();
+    const check = { query: q, proof, ok: verifier.verify(q, r.public.top_k, proof), why: 'The proof does not match this query and these results.' };
+    check.ms = performance.now() - t1;
+    const ids = r.public.top_k.filter((x) => x).map((x) => x - 1);
+    if (check.ok && (ids.length !== r.results.length || r.results.some((c, i) => c.chunk_id !== ids[i]))) {
+      check.ok = false; check.why = 'The passages returned are not the ones the proof is about.';
+    }
+    showProof(r, embedMs, check);
+    $('results').replaceChildren(...(check.ok ? r.results.map((c, i) => resultCard(c, i + 1)) : []));
+    $('results').hidden = !check.ok;
+    status(check.ok ? `${r.results.length} passages, proved in ${ms(r.proof.prove_ms)}, verified here in ${ms(check.ms)}.` : 'The server\'s answer failed verification and is not shown.', !check.ok);
+    window.lastSearch = { query: text, response: r, embedMs, check };
+  } catch (e) {
+    $('proof').hidden = true;
+    status('Search failed: ' + e.message, true);
+  }
+  busy = false; ready();
+}
+
+function footer() {
+  if (!info || !manifest) return;
+  const m = manifest;
+  $('footer').replaceChildren(
+    el('p', { textContent: `Corpus: ${m.corpus.articles.toLocaleString()} articles from ${m.corpus.source} (level 3), split into ${info.nodes.toLocaleString()} passages. Text from Wikipedia, ${m.corpus.license}; each result links to the exact revision used.` }),
+    el('p', { textContent: `Embedding: ${m.model.id}, reduced to ${m.pca.out_dim} dimensions and 8 bits per coordinate.` }));
+}
+
+// config.json, if the page is hosted apart from the service: {"api": "https://…"}.
+try { API = ((await (await fetch('config.json')).json()).api || '').replace(/\/$/, ''); } catch {}
+manifest = await (await fetch('manifest.json')).json();
+loadInfo();
+loadVerifier().catch((e) => status('Could not load the verifier: ' + e.message, true));
+loadModel().catch((e) => status('Could not load the embedding model: ' + e.message, true));
+</script>
+</body>
+</html>
