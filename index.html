@@ -241,17 +241,18 @@ async function loadVerifier() {
 const wikiUrl = (c) => {
   const title = encodeURIComponent(c.title.replace(/ /g, '_'));
   const anchor = c.section ? encodeURIComponent(c.section.replace(/ /g, '_')) : '';
-  // A few words from inside one sentence: footnote markers on the rendered page sit after punctuation.
-  let quote = '';
+  // Up to three runs of six words, each from inside one sentence. Footnote markers on the rendered page mostly
+  // sit after punctuation; where one falls inside a run, that run does not match and another one does.
+  const quotes = [];
   for (const line of c.text.split('\n')) {
     if (/^==.*==\s*$/.test(line.trim())) continue;
     for (const sentence of line.split(/[.!?;:,()"]/)) {
-      const words = sentence.trim().split(/\s+/).slice(1, 9);
-      if (words.length >= 5) { quote = words.join(' '); break; }
+      const words = sentence.trim().split(/\s+/).slice(1, 7);
+      if (words.length === 6 && quotes.length < 3) quotes.push(words.join(' '));
     }
-    if (quote) break;
   }
-  return `https://en.wikipedia.org/w/index.php?title=${title}&oldid=${c.revid}#${anchor}` + (quote ? `:~:text=${encodeURIComponent(quote).replace(/-/g, '%2D')}` : '');
+  const text = quotes.map((q) => 'text=' + encodeURIComponent(q).replace(/-/g, '%2D')).join('&');
+  return `https://en.wikipedia.org/w/index.php?title=${title}&oldid=${c.revid}#${anchor}` + (text ? `:~:${text}` : '');
 };
 
 // Consecutive passages of one article as paragraphs and headings. Passages are cut at token boundaries, so
