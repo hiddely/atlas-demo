@@ -11,11 +11,13 @@
     --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --clay: #d97757; --skel: #ece9e1;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #151514; --panel: #1d1d1b; --ink: #ecebe6; --muted: #9c9a92; --line: #33322e;
       --accent: #6cc394; --accent-bg: #1b2b22; --warn: #e0b45a; --warn-bg: #2c2516; --bad: #f08a80; --link: #8db9ee;
+      --clay: #e08a6c; --skel: #2a2926;
     }
   }
   * { box-sizing: border-box; }
@@ -32,7 +34,10 @@
   #q:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
   #go { padding: 0 20px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); font-weight: 600; }
   #go:disabled { opacity: .45; cursor: default; }
-  #status { min-height: 22px; margin: 8px 2px 0; font-size: 13px; color: var(--muted); }
+  .under { display: flex; gap: 12px; align-items: baseline; margin: 8px 2px 0; min-height: 22px; }
+  #status { flex: 1; font-size: 13px; color: var(--muted); }
+  #ex-show { font-size: 13px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .3s .15s; }
+  .collapsed #ex-show { opacity: 1; pointer-events: auto; }
   #status.bad { color: var(--bad); }
   #commit { margin: 14px 2px 0; font-size: 13px; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
   #commit code { font: 12px var(--mono); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; word-break: break-all; }
@@ -40,14 +45,34 @@
   .bar { height: 3px; background: var(--line); border-radius: 2px; margin-top: 6px; overflow: hidden; }
   .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 
-  .examples { margin: 14px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  /* The examples fold away once a search starts, so the answer sits right under the box. */
+  .ex-wrap { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .45s cubic-bezier(.2,.7,.2,1), opacity .3s, margin .45s; margin-top: 6px; }
+  .ex-wrap > div { overflow: hidden; min-height: 0; }
+  .collapsed .ex-wrap { grid-template-rows: 0fr; opacity: 0; margin-top: 0; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0; }
   .examples span { font-size: 13px; color: var(--muted); align-self: center; margin-right: 2px; }
   .chip { font-size: 13.5px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }
   .chip:hover { border-color: var(--accent); }
 
-  #proof { margin-top: 30px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  #proof { margin-top: 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
   #proof[hidden], #results[hidden] { display: none; }
-  .verdict { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 14px 16px; }
+  .verdict { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 16px; min-height: 52px; }
+  .verdict [hidden] { display: none !important; }
+
+  /* Proving: a breathing starburst, a shimmering verb and a clock. */
+  .working { display: flex; align-items: center; gap: 10px; }
+  .spark { width: 26px; height: 26px; flex: none; color: var(--clay); }
+  .spark line { stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+  .phase { font-weight: 600; background: linear-gradient(90deg, var(--muted) 0 35%, var(--clay) 50%, var(--muted) 65% 100%);
+           background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+           animation: shimmer 2.2s linear infinite; transition: opacity .18s; }
+  .phase.swap { opacity: 0; }
+  .elapsed { font: 12.5px var(--mono); color: var(--muted); }
+  .hint { color: var(--muted); font-size: 13.5px; }
+  @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+  .pop { animation: pop .45s cubic-bezier(.2,1.6,.4,1); }
+  @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  @keyframes slidein { from { opacity: 0; transform: translateY(-4px); } }
   .badge { font-weight: 600; color: var(--accent); background: var(--accent-bg); padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
   .badge.bad { color: var(--bad); background: transparent; border: 1px solid var(--bad); }
   .badge.busy { color: var(--muted); background: transparent; border: 1px dashed var(--line); font-weight: 500; }
@@ -55,7 +80,7 @@
   .verdict button { margin-left: auto; background: none; border: 0; color: var(--link); font-size: 14px; padding: 0; display: inline-flex; align-items: center; gap: 6px; }
   .verdict button::after { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); transition: transform .15s; }
   .verdict button[aria-expanded="true"]::after { transform: translateY(1px) rotate(-135deg); }
-  .steps { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 4px; }
   .steps div { padding: 10px 16px; border-right: 1px solid var(--line); }
   .steps div:last-child { border-right: 0; }
   .steps b { display: block; font: 600 17px var(--mono); }
@@ -69,7 +94,25 @@
   .mono.hash { word-break: break-all; }
   .note { background: var(--warn-bg); color: var(--warn); border-radius: 6px; padding: 8px 10px; margin-top: 12px; font-size: 13.5px; }
 
-  #results { margin-top: 26px; }
+  #results { margin-top: 22px; }
+  /* Results load: plain grey placeholders. */
+  .skel { padding: 18px 0 18px 28px; border-top: 1px solid var(--line); }
+  .skel:first-child { border-top: 0; }
+  .skel i { display: block; height: 12px; border-radius: 4px; margin: 10px 0 0; background: linear-gradient(90deg, var(--skel) 0 40%, var(--line) 50%, var(--skel) 60% 100%); background-size: 300% 100%; animation: shimmer 1.4s linear infinite; }
+  .skel i:first-child { height: 18px; width: 45%; margin: 0; }
+  .skel i:last-child { width: 70%; }
+  .result.in { animation: slidein .3s ease-out backwards; }
+  /* Each result is marked once the proof about it is verified. */
+  .rank .tick { display: block; width: 16px; height: 16px; margin-top: 6px; border-radius: 50%; border: 1.5px dashed var(--line); transition: background .25s, border-color .25s; }
+  .rank .tick::after { content: ''; display: block; width: 4px; height: 8px; margin: 2px 0 0 5px; border: solid var(--bg); border-width: 0 1.8px 1.8px 0; transform: rotate(45deg) scale(0); transition: transform .3s cubic-bezier(.2,1.6,.4,1); }
+  #results.pending .rank .tick { animation: breathe 1.6s ease-in-out infinite; animation-delay: calc(var(--i) * 90ms); }
+  @keyframes breathe { 50% { border-color: var(--clay); } }
+  #results.verified .rank .tick { background: var(--accent); border: 1.5px solid var(--accent); transition-delay: calc(var(--i) * 45ms); }
+  #results.verified .rank .tick::after { transform: rotate(45deg) scale(1); transition-delay: calc(var(--i) * 45ms + 80ms); }
+  #results.rejected .result { opacity: .4; }
+  #results.rejected .rank .tick { border: 1.5px solid var(--bad); }
+  .rejected-note { color: var(--bad); font-size: 14px; padding: 4px 0 10px; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
   .result { padding: 18px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 28px 1fr; }
   .result:first-child { border-top: 0; }
   .rank { font: 600 14px var(--mono); color: var(--muted); padding-top: 5px; }
@@ -104,18 +147,22 @@
     <input id="q" type="search" placeholder="Ask something…" autocomplete="off" autofocus>
     <button id="go" disabled>Search</button>
   </form>
-  <div id="status">Starting…</div>
+  <div class="under"><div id="status">Starting…</div><button id="ex-show" class="linkish" type="button">Examples</button></div>
   <div class="bar" id="bar" hidden><i></i></div>
-  <div class="examples" id="examples"><span>Try</span></div>
+  <div class="ex-wrap"><div><div class="examples" id="examples"><span>Try</span></div></div></div>
   <div id="commit" hidden><span>Index commitment</span><code id="commit-hash"></code><span id="commit-note"></span></div>
 
   <section id="proof" hidden>
     <div class="verdict">
-      <span class="badge" id="badge"></span>
+      <div class="working" id="working">
+        <svg class="spark" id="spark" viewBox="-13 -13 26 26" aria-hidden="true"></svg>
+        <span class="phase" id="phase">Proving</span><span class="elapsed" id="elapsed"></span>
+      </div>
+      <span class="hint" id="hint"></span>
+      <span class="badge" id="badge" hidden></span>
       <span class="facts" id="facts"></span>
-      <button id="toggle" type="button" aria-expanded="false" aria-controls="details">What was proved?</button>
+      <button id="toggle" type="button" aria-expanded="false" aria-controls="details" hidden>What was proved?</button>
     </div>
-    <div class="steps" id="steps"></div>
     <div id="details" hidden></div>
   </section>
 
@@ -151,6 +198,45 @@ const hex = (bytes) => Array.from(bytes, (x) => x.toString(16).padStart(2, '0'))
 for (const q of EXAMPLES) {
   $('examples').append(el('button', { className: 'chip', type: 'button', textContent: q, onclick: () => { $('q').value = q; run(); } }));
 }
+const main = document.querySelector('main');
+$('ex-show').addEventListener('click', () => main.classList.remove('collapsed'));
+
+// While the server proves: a starburst whose rays breathe out of phase, a verb that changes, and a clock.
+const proving = (() => {
+  const NS = 'http://www.w3.org/2000/svg', N = 12, rays = [];
+  for (let i = 0; i < N; i++) { const l = document.createElementNS(NS, 'line'); $('spark').append(l); rays.push(l); }
+  const VERBS = ['Proving', 'Committing', 'Interpolating', 'Looking up', 'Permuting', 'Constraining', 'Folding', 'Opening'];
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let raf = 0, t0 = 0, cycle = 0, v = 0;
+  const draw = (t) => {
+    const spin = still ? 0 : t / 2400;
+    rays.forEach((l, i) => {
+      const a = spin + (i * 2 * Math.PI) / N;
+      const len = still ? 7 : 3.5 + 6.5 * (0.5 + 0.5 * Math.sin(t / 230 + i * 2.4)) * (0.75 + 0.25 * Math.sin(t / 900 + i));
+      const r0 = 2.2, r1 = r0 + len;
+      l.setAttribute('x1', (r0 * Math.cos(a)).toFixed(2)); l.setAttribute('y1', (r0 * Math.sin(a)).toFixed(2));
+      l.setAttribute('x2', (r1 * Math.cos(a)).toFixed(2)); l.setAttribute('y2', (r1 * Math.sin(a)).toFixed(2));
+    });
+    $('elapsed').textContent = ((t - t0) / 1000).toFixed(1) + 's';
+    if (!still) raf = requestAnimationFrame(draw);
+  };
+  const phase = (text) => {
+    $('phase').classList.add('swap');
+    setTimeout(() => { $('phase').textContent = text; $('phase').classList.remove('swap'); }, 180);
+  };
+  return {
+    start() {
+      this.stop();
+      t0 = performance.now(); v = 0;
+      $('phase').textContent = VERBS[0] + '…';
+      $('working').hidden = false;
+      cycle = setInterval(() => { v = (v + 1 + Math.floor(Math.random() * 2)) % VERBS.length; phase(VERBS[v] + '…'); }, 1300);
+      raf = requestAnimationFrame(draw);
+    },
+    finish(text) { clearInterval(cycle); phase(text); },
+    stop() { cancelAnimationFrame(raf); clearInterval(cycle); $('working').hidden = true; },
+  };
+})();
 $('form').addEventListener('submit', (e) => { e.preventDefault(); run(); });
 $('toggle').addEventListener('click', () => {
   $('details').hidden = !$('details').hidden;
@@ -311,8 +397,11 @@ function resultCard(c, rank) {
   earlier.onclick = () => extend(-1);
   later.onclick = () => extend(1);
   refresh();
+  card.style.setProperty('--i', rank - 1);
+  card.classList.add('in');
+  card.style.animationDelay = (rank - 1) * 35 + 'ms';
   card.append(
-    el('div', { className: 'rank', textContent: rank }),
+    el('div', { className: 'rank' }, String(rank), el('span', { className: 'tick', title: 'Covered by the proof' })),
     el('div', {},
       el('div', { className: 'head' },
         el('a', { className: 'title', href: wikiUrl(c), target: '_blank', rel: 'noopener', textContent: c.title }),
@@ -324,12 +413,15 @@ function resultCard(c, rank) {
   return card;
 }
 
-function showProof(r, embedMs, check) {
-  const p = r.proof, t = r.timing;
-  $('badge').className = check.ok ? 'badge' : 'badge bad';
+function showProof(r, pr, embedMs, check) {
+  const p = pr.proof, t = pr.timing;
+  proving.stop();
+  $('hint').hidden = true;
+  $('badge').hidden = false; $('toggle').hidden = false;
+  $('badge').className = (check.ok ? 'badge' : 'badge bad') + ' pop';
   $('badge').textContent = check.ok ? '✓ Proof verified in your browser' : '✗ Proof rejected by your browser';
-  $('facts').textContent = check.ok ? `${kb(p.bytes)} proof for ${r.results.length} results` : check.why;
-  $('steps').replaceChildren(...[
+  $('facts').textContent = check.ok ? `${kb(p.bytes)} proof, checked in ${ms(check.ms)}` : check.why;
+  const steps = el('div', { className: 'steps' }, ...[
     ['Embed', embedMs, 'in your browser'], ['Search', t.search_ms, 'server'],
     ['Prove', p.prove_ms, t.wait_ms > 50 ? `server, after ${ms(t.wait_ms)} in line` : 'server'], ['Verify', check.ms, 'in your browser'],
   ].map(([name, v, where]) => el('div', {}, el('small', { textContent: name }), el('b', { textContent: ms(v) }), el('small', { textContent: where }))));
@@ -343,18 +435,19 @@ function showProof(r, embedMs, check) {
   // The same check on an answer the server did not give: the first two results swapped.
   const forged = el('span', {});
   const forge = linkish('Check a forged answer', () => {
-    const swapped = r.public.top_k.slice(); [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
+    const swapped = pr.public.top_k.slice(); [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
     const t0 = performance.now(), ok = verifier.verify(check.query, swapped, check.proof);
     forged.textContent = ok ? ' The swapped results were accepted, which should not happen.'
       : ` With the first two results swapped, the same proof is rejected (${ms(performance.now() - t0)}).`;
   });
   $('details').replaceChildren(
+    el('h3', { textContent: 'Timing' }), steps,
     el('h3', { textContent: 'Statement' }),
     el('p', { textContent: `Running the fixed-budget HNSW search (greedy descent of ${b.kg} steps, then ${b.kb} beam steps of width ${b.ef}) for the query vector below, from the index's entry point, on the committed graph of ${info.nodes.toLocaleString()} passages, yields exactly these ${b.top_k} passage ids in this order.` }),
     el('h3', { textContent: 'Public inputs' }),
     el('p', { textContent: 'Query vector (128 bytes, computed in your browser):' }),
     el('p', { className: 'mono', textContent: check.query.map((x) => x.toString(16).padStart(2, '0')).join(' ') }),
-    el('p', { textContent: `Entry point: passage ${verifier.entry[0] - 1} on layer ${verifier.entry[1]} (fixed by the verifier key). Results: passages ${r.public.top_k.map((x) => x ? x - 1 : '∅').join(', ')}.` }),
+    el('p', { textContent: `Entry point: passage ${verifier.entry[0] - 1} on layer ${verifier.entry[1]} (fixed by the verifier key). Results: passages ${pr.public.top_k.map((x) => x ? x - 1 : '∅').join(', ')}.` }),
     el('h3', { textContent: 'Commitments' }),
     el('p', { textContent: `Index commitment (SHA-256 of the verifier key, which holds the commitments to the embedding and graph tables):` }),
     el('p', { className: 'mono hash', textContent: verifier.commitment }),
@@ -363,43 +456,82 @@ function showProof(r, embedMs, check) {
     el('p', {}, download, ' · ', forge, forged),
     el('div', { className: 'note', textContent: 'Development build. Your browser verified which passage ids the search returns. The text shown for each id comes from the server and is not yet checked against the Merkle root.' + (info.srs === 'toy' ? ' The setup uses a development SRS with a known trapdoor, under which proofs can be forged.' : '') }),
   );
-  $('proof').hidden = false;
 }
 
+// The proof panel without a verdict yet, or with only `error` (no proof came).
+function proofPending(n) {
+  $('proof').hidden = false; $('details').hidden = true; $('toggle').setAttribute('aria-expanded', 'false');
+  $('badge').hidden = true; $('toggle').hidden = true; $('facts').textContent = '';
+  $('hint').hidden = false; $('hint').textContent = `the server is proving these ${n} results`;
+  proving.start();
+}
+function proofFailed(error) {
+  proving.stop();
+  $('hint').hidden = true;
+  $('badge').hidden = false; $('badge').className = 'badge bad pop'; $('badge').textContent = '✗ No proof';
+  $('facts').textContent = error;
+}
+function markResults(ok, why) {
+  $('results').className = ok ? 'verified' : 'rejected';
+  if (!ok) $('results').prepend(el('div', { className: 'rejected-note', textContent: why + ' These results are not vouched for.' }));
+}
+const skeleton = (n) => Array.from({ length: n }, () => el('div', { className: 'skel' }, el('i'), el('i'), el('i'), el('i')));
+const paint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 120)));
+
+let current = 0;
 async function run() {
   const text = $('q').value.trim();
   if (!text || !ready()) return;
+  const me = ++current, stale = () => me !== current;
+  main.classList.add('collapsed');
   busy = true; $('status').dataset.idle = '0'; ready();
-  status('Embedding, searching and proving…');
-  $('proof').hidden = false; $('details').hidden = true; $('toggle').setAttribute('aria-expanded', 'false');
-  $('badge').className = 'badge busy'; $('badge').textContent = 'Proving…'; $('facts').textContent = ''; $('steps').replaceChildren();
+  status('');
+  proving.stop(); $('proof').hidden = true;
+  $('results').className = ''; $('results').replaceChildren(...skeleton(3)); $('results').hidden = false;
+  let r = null;
   try {
+    // 1. Results: embed here, search there. They are shown at once, marked as not yet proved.
     const t0 = performance.now();
     const q = await embed(text);
     const embedMs = performance.now() - t0;
     const res = await fetch(API + '/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q }) });
-    const r = await res.json();
+    r = await res.json();
     if (!res.ok) throw new Error(r.error || res.statusText);
+    if (stale()) return;
+    $('results').className = 'pending';
+    $('results').replaceChildren(...r.results.map((c, i) => resultCard(c, i + 1)));
+    busy = false; ready(); // a new search may start while this one is proved
+    proofPending(r.results.length);
+
+    // 2. The proof, once the prover gets to it.
+    const pres = await fetch(API + '/api/proof/' + r.proof_id);
+    const pr = await pres.json();
+    if (stale()) return;
+    if (!pres.ok) throw new Error(pr.error || pres.statusText);
+    proving.finish('Verifying in your browser…');
+    await paint();
+    if (stale()) return;
     // Verify with the vector computed here, never one echoed by the server; the passages shown must be
     // the proof's public results, in order.
-    const proof = Uint8Array.from(atob(r.proof.base64), (ch) => ch.charCodeAt(0));
+    const proof = Uint8Array.from(atob(pr.proof.base64), (ch) => ch.charCodeAt(0));
     const t1 = performance.now();
-    const check = { query: q, proof, ok: verifier.verify(q, r.public.top_k, proof), why: 'The proof does not match this query and these results.' };
+    const check = { query: q, proof, ok: verifier.verify(q, pr.public.top_k, proof), why: 'The proof does not match this query and these results.' };
     check.ms = performance.now() - t1;
-    const ids = r.public.top_k.filter((x) => x).map((x) => x - 1);
+    const ids = pr.public.top_k.filter((x) => x).map((x) => x - 1);
     if (check.ok && (ids.length !== r.results.length || r.results.some((c, i) => c.chunk_id !== ids[i]))) {
-      check.ok = false; check.why = 'The passages returned are not the ones the proof is about.';
+      check.ok = false; check.why = 'The passages shown are not the ones the proof is about.';
     }
-    showProof(r, embedMs, check);
-    $('results').replaceChildren(...(check.ok ? r.results.map((c, i) => resultCard(c, i + 1)) : []));
-    $('results').hidden = !check.ok;
-    status(check.ok ? `${r.results.length} passages, proved in ${ms(r.proof.prove_ms)}, verified here in ${ms(check.ms)}.` : 'The server\'s answer failed verification and is not shown.', !check.ok);
-    window.lastSearch = { query: text, response: r, embedMs, check };
+    showProof(r, pr, embedMs, check);
+    markResults(check.ok, check.why);
+    if (!check.ok) status('The server\'s answer failed verification.', true);
+    window.lastSearch = { query: text, response: r, proof: pr, embedMs, check };
   } catch (e) {
-    $('proof').hidden = true;
-    status('Search failed: ' + e.message, true);
+    if (stale()) return;
+    if (!r || !r.results) { $('results').hidden = true; $('proof').hidden = true; status('Search failed: ' + e.message, true); }
+    else { proofFailed(e.message); markResults(false, 'No proof came for these results.'); }
+  } finally {
+    if (!stale()) { busy = false; ready(); }
   }
-  busy = false; ready();
 }
 
 function footer() {
