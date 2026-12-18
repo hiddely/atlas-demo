@@ -52,7 +52,9 @@
   .badge.bad { color: var(--bad); background: transparent; border: 1px solid var(--bad); }
   .badge.busy { color: var(--muted); background: transparent; border: 1px dashed var(--line); font-weight: 500; }
   .verdict .facts { color: var(--muted); font-size: 14px; }
-  .verdict button { margin-left: auto; background: none; border: 0; color: var(--link); font-size: 14px; padding: 0; }
+  .verdict button { margin-left: auto; background: none; border: 0; color: var(--link); font-size: 14px; padding: 0; display: inline-flex; align-items: center; gap: 6px; }
+  .verdict button::after { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); transition: transform .15s; }
+  .verdict button[aria-expanded="true"]::after { transform: translateY(1px) rotate(-135deg); }
   .steps { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); }
   .steps div { padding: 10px 16px; border-right: 1px solid var(--line); }
   .steps div:last-child { border-right: 0; }
@@ -96,8 +98,7 @@
 <main>
   <h1>Search Wikipedia, with a proof</h1>
   <p class="lede">Every answer comes with a zero-knowledge proof that the results are exactly what the search
-    algorithm returns on the committed index, and your browser checks that proof. Your question is embedded
-    locally; only a 128-byte vector is sent.</p>
+    algorithm returns on the committed index.</p>
 
   <form id="form">
     <input id="q" type="search" placeholder="Ask something…" autocomplete="off" autofocus>
@@ -112,7 +113,7 @@
     <div class="verdict">
       <span class="badge" id="badge"></span>
       <span class="facts" id="facts"></span>
-      <button id="toggle" type="button">What was proved?</button>
+      <button id="toggle" type="button" aria-expanded="false" aria-controls="details">What was proved?</button>
     </div>
     <div class="steps" id="steps"></div>
     <div id="details" hidden></div>
@@ -151,13 +152,16 @@ for (const q of EXAMPLES) {
   $('examples').append(el('button', { className: 'chip', type: 'button', textContent: q, onclick: () => { $('q').value = q; run(); } }));
 }
 $('form').addEventListener('submit', (e) => { e.preventDefault(); run(); });
-$('toggle').addEventListener('click', () => { $('details').hidden = !$('details').hidden; });
+$('toggle').addEventListener('click', () => {
+  $('details').hidden = !$('details').hidden;
+  $('toggle').setAttribute('aria-expanded', String(!$('details').hidden));
+});
 
 function ready() {
   const ok = embed && verifier && info && info.ready && !busy;
   $('go').disabled = !ok;
   if (embed && info && !info.ready) status('The prover is loading its setup…');
-  else if (ok && $('status').dataset.idle !== '0') status(`${manifest.corpus.articles.toLocaleString()} articles, ${info.nodes.toLocaleString()} passages.`);
+  else if (ok && $('status').dataset.idle !== '0') status('');
   return ok;
 }
 
@@ -367,7 +371,7 @@ async function run() {
   if (!text || !ready()) return;
   busy = true; $('status').dataset.idle = '0'; ready();
   status('Embedding, searching and proving…');
-  $('proof').hidden = false; $('details').hidden = true;
+  $('proof').hidden = false; $('details').hidden = true; $('toggle').setAttribute('aria-expanded', 'false');
   $('badge').className = 'badge busy'; $('badge').textContent = 'Proving…'; $('facts').textContent = ''; $('steps').replaceChildren();
   try {
     const t0 = performance.now();
