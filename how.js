@@ -357,7 +357,7 @@ export function init(root, info) {
   compute();
 
   const plate = (num, title, cap, viz, side, extra = []) => h('section', { className: 'plate', id: 'plate-' + num },
-    h('div', { className: 'plate-head' }, html('span', 'plate-no', `Plate ${num}`), html('span', 'plate-cap', cap)),
+    h('div', { className: 'plate-head' }, html('span', 'plate-no', { I: '01', II: '02', III: '03', IV: '04' }[num]), html('span', 'plate-cap', cap)),
     h('div', { className: 'plate-grid' },
       h('div', { className: 'plate-viz' }, ...viz),
       h('div', { className: 'plate-text' }, html('h2', '', title), ...side)),
@@ -371,7 +371,7 @@ export function init(root, info) {
       html('p', '', 'The search box sends a query vector. The server finds the nearest passages with <b>HNSW</b>, the graph index most vector databases use, and proves that it ran exactly that search on the index it committed to.'),
       html('p', '', 'A proof system can only check a computation of a fixed shape, and HNSW has none: how long it runs, which nodes it touches and what its queues hold all depend on the query. Atlas rewrites the search so that every query has the same shape. Given large enough step budgets, it returns what HNSW would.'),
       html('p', '', '<i>The graph below is a toy:</i> 64 points in the plane instead of 39,289 passages in 128 dimensions, and budgets of a few steps instead of 32. Press <b>Play</b> on a plate, or click a graph to move the query <span class="qmark">★</span>.')),
-    h('nav', { className: 'toc' }, ...[['I', 'Layers'], ['II', 'Greedy descent'], ['III', 'Beam search'], ['IV', 'The proof']].map(([n, t]) => h('a', { href: '#plate-' + n, innerHTML: `<span>${n}.</span> ${t}`, onclick: (e) => { e.preventDefault(); document.getElementById('plate-' + n).scrollIntoView({ behavior: 'smooth' }); } }))),
+    h('nav', { className: 'toc' }, ...[['I', '01', 'Layers'], ['II', '02', 'Greedy descent'], ['III', '03', 'Beam search'], ['IV', '04', 'The proof']].map(([n, no, t]) => h('a', { href: '#plate-' + n, innerHTML: `<span>${no}</span>${t}`, onclick: (e) => { e.preventDefault(); document.getElementById('plate-' + n).scrollIntoView({ behavior: 'smooth' }); } }))),
   );
 
   // ----- Plate I: HNSW as it is -----
