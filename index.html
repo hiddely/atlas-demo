@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Atlas: verifiable search over Wikipedia</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600&family=IBM+Plex+Mono:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400;1,6..72,500&display=swap">
+<link rel="stylesheet" href="how.css">
 <style>
   :root {
     --bg: #faf9f6; --panel: #ffffff; --ink: #1c1b19; --muted: #6b6860; --line: #e4e1d9;
@@ -22,7 +26,19 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); }
-  main { max-width: 780px; margin: 0 auto; padding: 56px 20px 80px; }
+  main { max-width: 780px; margin: 0 auto; padding: 36px 20px 80px; }
+  main[hidden] { display: none; }
+  .top { max-width: 780px; margin: 0 auto; padding: 18px 20px 0; display: flex; align-items: baseline; gap: 24px; }
+  .top .mark { font: 600 19px var(--serif); letter-spacing: -.01em; color: var(--ink); text-decoration: none; margin-right: auto; }
+  .top nav { display: flex; gap: 20px; font-size: 14px; }
+  .top nav a { color: var(--muted); text-decoration: none; padding-bottom: 3px; border-bottom: 2px solid transparent; }
+  .top nav a:hover { color: var(--ink); }
+  .top nav a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+  body.how .top { max-width: 1040px; padding: 18px 24px 14px; border-bottom: 1px solid var(--rule); font-family: var(--sans2); }
+  body.how .top .mark { font-family: var(--serif2); color: var(--ink2); }
+  body.how .top nav a { color: var(--sub); }
+  body.how .top nav a:hover, body.how .top nav a[aria-current="page"] { color: var(--ink2); }
+  body.how .top nav a[aria-current="page"] { border-bottom-color: var(--red); }
   h1 { font: 600 34px/1.15 var(--serif); margin: 0 0 8px; letter-spacing: -0.01em; }
   .lede { color: var(--muted); margin: 0 0 28px; max-width: 60ch; }
   a { color: var(--link); }
@@ -138,10 +154,14 @@
 </style>
 </head>
 <body>
-<main>
+<header class="top">
+  <a class="mark" href="#">Atlas</a>
+  <nav><a href="#" id="tab-search">Search</a><a href="#how" id="tab-how">How it works</a></nav>
+</header>
+<main id="search">
   <h1>Search Wikipedia, with a proof</h1>
   <p class="lede">Every answer comes with a zero-knowledge proof that the results are exactly what the search
-    algorithm returns on the committed index.</p>
+    algorithm returns on the committed index. <a href="#how">How it works</a></p>
 
   <form id="form">
     <input id="q" type="search" placeholder="Ask something…" autocomplete="off" autofocus>
@@ -170,6 +190,7 @@
 
   <footer id="footer"></footer>
 </main>
+<article id="how" hidden></article>
 
 <script type="module">
 const $ = (id) => document.getElementById(id);
@@ -198,7 +219,22 @@ const hex = (bytes) => Array.from(bytes, (x) => x.toString(16).padStart(2, '0'))
 for (const q of EXAMPLES) {
   $('examples').append(el('button', { className: 'chip', type: 'button', textContent: q, onclick: () => { $('q').value = q; run(); } }));
 }
-const main = document.querySelector('main');
+const main = $('search');
+
+// Two tabs on one page, so a search in progress survives a look at the explainer.
+let howLoaded = null;
+function route() {
+  const how = location.hash === '#how';
+  document.body.classList.toggle('how', how);
+  $('search').hidden = how; $('how').hidden = !how;
+  $('tab-search').toggleAttribute('aria-current', !how); $('tab-how').toggleAttribute('aria-current', how);
+  if (how) $('tab-how').setAttribute('aria-current', 'page'); else $('tab-search').setAttribute('aria-current', 'page');
+  document.title = how ? 'How Atlas works: verifiable HNSW search' : 'Atlas: verifiable search over Wikipedia';
+  if (how && !howLoaded) howLoaded = import('./how.js').then((m) => m.init($('how'), info)).catch((e) => { $('how').textContent = 'Could not load the explainer: ' + e.message; });
+  window.scrollTo(0, 0);
+}
+addEventListener('hashchange', route);
+route();
 $('ex-show').addEventListener('click', () => main.classList.remove('collapsed'));
 
 // While the server proves: a starburst whose rays breathe out of phase, a verb that changes, and a clock.

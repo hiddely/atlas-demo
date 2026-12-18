@@ -9,6 +9,7 @@ search algorithm on the committed index. The page verifies that proof in the bro
 | File | What it is |
 | --- | --- |
 | `index.html` | The page |
+| `how.js`, `how.css` | The "How it works" tab: HNSW search and the fixed-shape version Atlas proves, on a toy graph |
 | `verifier.wasm` | The proof verifier, compiled to WebAssembly |
 | `vk.bin` | The verifier key: the commitment to the index that proofs are checked against |
 | `manifest.json` | Corpus description and hashes |
