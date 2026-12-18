@@ -16,6 +16,10 @@ const h = (tag, props = {}, ...kids) => {
 const html = (tag, className, markup) => { const e = h(tag, { className }); e.innerHTML = markup; return e; };
 
 const NONE = -1; // the sentinel node ∅, at distance δ
+// Greedy steps on the demo's own index (wiki3_pca128_m16: 39,289 passages, layers 0 to 4), from
+// demo/greedy_budgets.py over 5,000 queries (midpoints of random passage pairs): each upper layer's worst
+// case, and the worst total over all layers.
+const DEMO_GREEDY = { n: 5000, perMax: { 4: 1, 3: 2, 2: 7, 1: 8 }, shared: 13 };
 const SMALL = { M: 3, ef: 4, kg: 7, kb: 10, top: 2 };
 
 function rng(seed) {
@@ -118,6 +122,39 @@ function atlasGreedy(G, q, kg, M) {
   return { steps, end: cur, endLayer: L };
 }
 
+// Steps HNSW's greedy takes on each upper layer for query q: its hops there, plus the step that finds no
+// closer neighbour and moves down.
+function greedySteps(G, q) {
+  const d = (i) => dist(G, q, i), per = [];
+  let cur = G.entry;
+  for (let L = G.top; L > 0; L--) {
+    let n = 1;
+    for (;;) {
+      let best = cur;
+      for (const j of G.nb[L][cur]) if (d(j) < d(best)) best = j;
+      if (best === cur) break;
+      cur = best; n++;
+    }
+    per[L] = n;
+  }
+  return per;
+}
+
+// Budgets a circuit needs for every query of a sample to finish: one per layer, or one shared by all.
+function budgets(G, n = 2000) {
+  const r = rng(2026), perMax = [], all = [];
+  let shared = 0;
+  for (let i = 0; i < n; i++) {
+    const per = greedySteps(G, [r(), r()]);
+    let t = 0;
+    for (let L = 1; L <= G.top; L++) { perMax[L] = Math.max(perMax[L] || 0, per[L]); t += per[L]; }
+    shared = Math.max(shared, t);
+    all.push(t);
+  }
+  const perLayer = perMax.reduce((a, b) => a + (b || 0), 0);
+  return { n, perMax, perLayer, shared, mean: all.reduce((a, b) => a + b, 0) / n };
+}
+
 // Atlas beam: one list of ef rows, sorted by distance, each flagged once expanded. A step selects the closest
 // unexpanded row, reads its 2M neighbour slots, gives neighbours seen before the distance δ (the prover names
 // the step t' at which each was first seen), sorts the ef + 2M rows and keeps the first ef. Exactly kb steps.
@@ -208,8 +245,14 @@ function layered(G, onClick) {
   }
   const shafts = svg('g', { class: 'shafts' });
   root.insertBefore(shafts, root.children[1]);
+  // The edges Atlas adds: every node to its own copy one layer down, which makes the layers one graph.
+  const downs = svg('g', { class: 'downs', display: 'none' });
+  for (let L = G.top; L >= 1; L--) for (const i of G.on(L)) {
+    const [x0, y0] = P(...G.pts[i], L), [x1, y1] = P(...G.pts[i], L - 1);
+    downs.append(svg('line', { x1: x0, y1: y0 + 4, x2: x1, y2: y1 - 4 }));
+  }
   const top = svg('g');
-  root.append(top);
+  root.append(downs, top);
   root.addEventListener('click', (e) => {
     // Invert the projection on the layer-0 plane (or the plane clicked nearest).
     const pt = root.createSVGPoint();
@@ -225,6 +268,7 @@ function layered(G, onClick) {
   });
   return {
     root, layers, P,
+    downs(show) { downs.setAttribute('display', show ? 'inline' : 'none'); },
     query(q) {
       shafts.replaceChildren();
       const [x0, y0] = P(...q, G.top), [x1, y1] = P(...q, 0);
@@ -343,7 +387,8 @@ const chip = (G, q, i, cls = '') => h('span', { className: 'chip2 ' + cls, inner
 export function init(root, info) {
   const G = makeGraph();
   let q = [0.64, 0.6];
-  const { M, ef, kg, kb } = SMALL;
+  const { M, ef, kb } = SMALL;
+  const B = budgets(G), kg = B.shared; // the toy's kg: enough for every sampled query
   const big = { m: 16, ef: 32, kb: 32, kg: 32, top_k: 10, ...(info && info.budget) };
   const D = (info && info.dim) || 128, N = (info && info.nodes) || 39289;
   let std, ag, ab;
@@ -414,41 +459,84 @@ export function init(root, info) {
     p.set(std.ev.length);
   }
 
-  // ----- Plate II: greedy on a budget -----
+  // ----- Plate II: one graph, one budget -----
   {
     const v = layered(G, move);
-    const ribbon = h('div', { className: 'ribbon' });
+    let mode = 'atlas';
+    const tabs = h('div', { className: 'modes' });
+    const bars = h('div', { className: 'budgets' });
     const slots = h('div', { className: 'slots' });
     const say = h('p', { className: 'say' });
+    const hnswFrames = () => std.ev.slice(0, std.ev.findIndex((e) => e.kind === 'beam'));
+    const frames = () => (mode === 'atlas' ? ag.steps.length : hnswFrames().length);
+    // One cell per budgeted step: hop, down, stay (Atlas, on layer 0) or unused (an HNSW layer's spare budget).
+    const cells = (kinds, k, fade) => h('div', { className: 'ribbon' }, ...kinds.map((kind, i) =>
+      h('span', { className: `cell ${kind === 'unused' ? 'stall' : kind}${i === k ? ' now' : ''}${fade && i > k ? ' later' : ''}`,
+        textContent: { hop: 'hop', drop: 'down', stall: 'stay', unused: 'unused' }[kind] })));
     const p = player((k) => {
-      const s = ag.steps[k], d = (i) => dist(G, q, i);
-      v.clear(); v.query(q);
-      v.path(s.path);
+      const d = (i) => dist(G, q, i);
+      v.clear(); v.query(q); v.downs(mode === 'atlas');
       for (let L = 0; L <= G.top; L++) v.mark(L, G.entry, 'entry');
-      if (s.kind !== 'stall') { v.spokes(s.L, s.at, s.slots, 'spoke'); v.mark(s.L, s.at, 'sel'); }
-      else v.mark(0, s.cur, 'sel');
-      ribbon.replaceChildren(...ag.steps.map((x, i) => h('span', { className: `cell ${x.kind}${i === k ? ' now' : ''}${i > k ? ' later' : ''}`, title: `step ${i + 1}: ${x.kind}`, textContent: x.kind === 'hop' ? 'hop' : x.kind === 'drop' ? 'down' : 'stall' })));
-      if (s.kind === 'stall') {
-        slots.replaceChildren(html('div', 'srow muted', `Layer 0 reached: the step repeats node ${s.cur} and changes nothing.`));
-        say.textContent = `Step ${k + 1} of ${kg}: stall. The circuit still checks it, so every query costs the same.`;
+      if (mode === 'hnsw') {
+        const e = hnswFrames()[k];
+        v.path(e.path);
+        v.mark(e.L, e.cur, 'sel');
+        bars.replaceChildren(...Array.from({ length: G.top }, (_, j) => G.top - j).flatMap((L) => {
+          const kinds = e.path.filter((s) => s.L === L).map((s) => (s.drop !== undefined ? 'drop' : 'hop'));
+          const now = e.kind === 'start' ? -1 : (e.kind === 'drop' ? e.L + 1 : e.L) === L ? kinds.length - 1 : -1;
+          while (kinds.length < B.perMax[L]) kinds.push('unused');
+          return [html('div', 'blabel', `Layer ${L} loop <span>budget ${B.perMax[L]}, the worst case on this layer</span>`), cells(kinds, now, false)];
+        }));
+        say.textContent = e.kind === 'start' ? `Start at the entry point, node ${G.entry}, on layer ${G.top}.`
+          : e.kind === 'hop' ? `Layer ${e.L} loop: neighbour ${e.cur} is closer, hop there.`
+          : `Layer ${e.L + 1} loop ends: no neighbour is closer. Start the layer ${e.L} loop${e.L === 0 ? ' (the beam search)' : ''}.`;
+        slots.replaceChildren();
         return;
       }
-      const rows = s.slots.map((id, i) => ({ slot: `slot ${i + 1}`, id, d: d(id) }));
-      rows.push({ slot: 'down', id: s.at, d: d(s.at), drop: true });
-      slots.replaceChildren(html('div', 'srow head', '<span>slot</span><span>node</span><span>d²</span>'), ...rows.map((r) =>
-        html('div', `srow${(r.drop ? s.best === 'drop' : r.id === s.best) ? ' win' : ''}${r.id === NONE ? ' muted' : ''}`,
-          `<span>${r.slot}</span><span>${r.drop ? `${r.id}, layer ${s.L - 1}` : nodeLabel(r.id)}</span><span>${fmt(r.d)}</span>`)));
-      say.textContent = s.kind === 'hop'
-        ? `Step ${k + 1} of ${kg}, layer ${s.L}: neighbour ${s.best} has the smallest distance, so the walk hops there.`
-        : `Step ${k + 1} of ${kg}, layer ${s.L}: no neighbour beats staying put, so the drop-down slot wins and the walk goes to layer ${s.L - 1}.`;
+      const s = ag.steps[k];
+      v.path(s.path);
+      if (s.kind !== 'stall') { v.spokes(s.L, s.at, s.slots, 'spoke'); v.mark(s.L, s.at, 'sel'); }
+      else v.mark(0, s.cur, 'sel');
+      bars.replaceChildren(
+        html('div', 'blabel', `One walk <span>budget kg = ${kg}, shared by all layers</span>`),
+        cells(ag.steps.map((x) => x.kind), k, true));
+      if (s.kind === 'stall') {
+        say.textContent = `On layer 0 with budget to spare: the walk stays at ${s.cur}. The step is still checked, so every query has the same shape.`;
+        slots.replaceChildren();
+        return;
+      }
+      say.innerHTML = s.kind === 'hop'
+        ? `From ${s.at} on layer ${s.L}, neighbour <b>${s.best}</b> is the closest edge: hop.`
+        : `From ${s.at} on layer ${s.L}, no neighbour is closer, so the <b>down</b> edge wins: same point, layer ${s.L - 1}.`;
+      const rows = s.slots.map((id) => ({ id, d: d(id) }));
+      slots.replaceChildren(html('div', 'srow head', '<span>edge</span><span>to</span><span>d²</span>'),
+        ...rows.map((r) => html('div', `srow${r.id === s.best ? ' win' : ''}${r.id === NONE ? ' muted' : ''}`, `<span>neighbour</span><span>${nodeLabel(r.id)}</span><span>${fmt(r.d)}</span>`)),
+        html('div', `srow down${s.best === 'drop' ? ' win' : ''}`, `<span>down ↓</span><span>${s.at}, layer ${s.L - 1}</span><span>${fmt(d(s.at))}</span>`));
     });
-    root.append(plate('II', 'Greedy descent on a fixed budget', `kg = ${kg} steps for all layers together, M = ${M} slots per step`, [p.bar, v.root, p.scrubber], [
-      html('p', '', `A circuit is a fixed table: the number of steps, and the shape of each, must be set before the query arrives. Atlas gives the descent <b>one budget of <i>kg</i> steps</b> for all layers together. Each step reads exactly <i>M</i> neighbour slots plus one more, <b>down</b>, at the current node's own distance, and takes the minimum. A closer neighbour means a hop; otherwise <i>down</i> wins and the walk drops a layer. Moving down is a step like any other.`),
-      html('p', '', 'A node with fewer than <i>M</i> links is padded with the empty node ∅, whose distance δ is larger than any real one, so it never wins. Once on layer 0, the remaining steps <b>stall</b>: they repeat the current node and change nothing, and the proof checks them all the same.'),
-      ribbon, say, slots,
+    const legend = h('div', { className: 'legend' });
+    const setMode = (m) => {
+      mode = m;
+      tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.value === m));
+      legend.innerHTML = m === 'atlas' ? '<span><i class="k-walk"></i>the walk</span><span><i class="k-down"></i>down edges Atlas adds</span>' : '<span><i class="k-walk"></i>the walk</span>';
+      p.set(frames());
+    };
+    tabs.append(...[['hnsw', 'HNSW · a loop per layer'], ['atlas', 'Atlas · one connected graph']].map(([m, t]) =>
+      Object.assign(h('button', { type: 'button', textContent: t, onclick: () => setMode(m) }), { value: m })));
+    const R = DEMO_GREEDY, layersR = Object.keys(R.perMax).map(Number).sort((a, b) => b - a);
+    const sumR = layersR.reduce((a, L) => a + R.perMax[L], 0), w = (x) => `${(100 * x) / sumR}%`;
+    const saving = h('div', { className: 'saving' },
+      html('div', 'sv-head', `What it saves, on the demo's index (${layersR.length + 1} layers, ${N.toLocaleString()} passages)`),
+      html('div', 'sv-row', `<span>A budget per layer</span><span class="sv-bar">${layersR.map((L) => `<i style="width:${w(R.perMax[L])}" title="layer ${L}: ${R.perMax[L]} steps">${R.perMax[L]}</i>`).join('')}</span><b>${sumR}</b>`),
+      html('div', 'sv-row sv-sub', `<span></span><span>layers ${layersR.join(', ')}</span><span></span>`),
+      html('div', 'sv-row', `<span>One shared budget</span><span class="sv-bar"><i class="one" style="width:${w(R.shared)}">all layers: ${R.shared}</i></span><b>${R.shared}</b>`),
+      html('p', 'sv-note', `Steps needed for all of ${R.n.toLocaleString()} test queries to finish. Each layer's worst case comes from a different query: one that walks far on layer 1 walks little on layer 2. A budget per layer pays for every worst case at once; a shared budget only for the worst total, ${Math.round(100 * (1 - R.shared / sumR))}% fewer steps, each of them ${big.m + 3} rows of the circuit.`));
+    root.append(plate('II', 'Greedy descent: one graph, one budget', `kg = ${kg} steps for all layers, each reading M = ${M} neighbours and one down edge`, [tabs, p.bar, v.root, p.scrubber, legend], [
+      html('p', '', 'HNSW descends with a separate greedy loop on each layer: hop to the closest neighbour until none is closer, then move down. How long each loop runs depends on the query. A circuit cannot loop an unknown number of times, so translated directly, every layer gets its own step budget, sized for the worst query on that layer, and every query pays for all of them.'),
+      html('p', 'idea', '<b>Atlas connects the layers into one graph.</b> Every node gets one more edge, <b>down</b>, to its own copy on the layer below. The copy is the same vector, so it is exactly as far from the query. A walk that only moves to something strictly closer takes the down edge exactly when no neighbour is closer, which is when HNSW would move down anyway. The descent becomes <b>one greedy walk on one graph</b>: the same path, one loop, one budget.'),
+      saving, bars, say, slots,
     ]));
-    moved.push(() => p.set(ag.steps.length));
-    p.set(ag.steps.length);
+    moved.push(() => p.set(frames()));
+    setMode('atlas');
   }
 
   // ----- Plate III: beam without priority queues -----

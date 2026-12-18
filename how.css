@@ -141,3 +141,23 @@ body.how {
 .viz.shape .tname { font: 600 13px var(--sans2); fill: var(--ink2); text-anchor: middle; }
 .viz.shape .tsize { font: 11px var(--mono2); fill: var(--body); text-anchor: middle; }
 .viz.shape .tuse { font: 11px var(--sans2); fill: var(--sub); text-anchor: middle; }
+
+/* Plate 02: the down edges and the budget comparison. */
+.viz .downs line { stroke: var(--acc); stroke-width: 1.2; stroke-dasharray: 2 3; opacity: .55; }
+.k-down { border-radius: 1px !important; width: 2px !important; height: 12px !important; background: var(--acc); vertical-align: -2px !important; }
+.plate-text p.idea { background: var(--acc-soft); border-radius: 8px; padding: 10px 14px; }
+.saving { border: 1px solid var(--rule); border-radius: 8px; background: var(--paper2); padding: 10px 12px; margin: 14px 0; }
+.sv-head { font: 600 11.5px var(--sans2); letter-spacing: .04em; text-transform: uppercase; color: var(--ink2); margin-bottom: 8px; }
+.sv-row { display: grid; grid-template-columns: 128px 1fr 28px; gap: 10px; align-items: center; font-size: 13px; margin-bottom: 6px; }
+.sv-row b { font: 600 14px var(--mono2); text-align: right; }
+.sv-bar { display: flex; gap: 2px; height: 22px; }
+.sv-bar i { display: block; height: 100%; font: normal 11px/22px var(--mono2); color: var(--paper); background: var(--sub); border-radius: 4px; text-align: center; white-space: nowrap; overflow: hidden; }
+.sv-bar i.one { text-align: left; padding-left: 8px; }
+.sv-row.sv-sub { font: 11px var(--mono2); color: var(--sub); margin: -3px 0 8px; }
+.sv-bar i.one { background: var(--acc); }
+.sv-note { font-size: 12.5px; color: var(--sub); margin: 8px 0 0 !important; }
+.budgets .blabel { font: 600 11.5px var(--sans2); letter-spacing: .04em; text-transform: uppercase; color: var(--ink2); margin-top: 12px; }
+.budgets .blabel span { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--sub); margin-left: 6px; }
+.budgets .ribbon { margin-top: 4px; }
+.srow.down { border-top: 1px dashed var(--acc); }
+.slots .srow { grid-template-columns: 100px 1fr 60px; }
