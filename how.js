@@ -411,11 +411,11 @@ export function init(root, info) {
   root.replaceChildren();
   root.append(
     html('p', 'kicker', 'How it works'),
-    html('h1', '', 'How Atlas proves a nearest-neighbour search'),
+    html('h1', '', 'How Atlas proves an HNSW search'),
     h('div', { className: 'lede' },
-      html('p', '', 'The search box sends a query vector. The server finds the nearest passages with <b>HNSW</b>, the graph index most vector databases use, and proves that it ran exactly that search on the index it committed to.'),
-      html('p', '', 'A proof system can only check a computation of a fixed shape, and HNSW has none: how long it runs, which nodes it touches and what its queues hold all depend on the query. Atlas rewrites the search so that every query has the same shape. Given large enough step budgets, it returns what HNSW would.'),
-      html('p', '', '<i>The graph below is a toy:</i> 64 points in the plane instead of 39,289 passages in 128 dimensions, and budgets of a few steps instead of 32. Press <b>Play</b> on a plate, or click a graph to move the query <span class="qmark">★</span>.')),
+      html('p', '', `Your browser sends a query vector to the server. The server searches a graph of Wikipedia passages using <b>HNSW</b>, an approximate nearest-neighbour algorithm. It returns the passages along with a proof that it ran the search on the index it committed to.`),
+      html('p', '', `Which nodes HNSW visits and how long it runs depend on the query. The circuit that checks the search has a fixed layout. Atlas gives each phase a fixed number of steps. As long as both phases have enough steps to finish, Atlas returns the same results as HNSW.`),
+      html('p', '', `The Wikipedia index has ${N.toLocaleString()} passages in ${D} dimensions. To make the search visible, we’ll use 64 points in two dimensions and smaller step budgets. Press <b>Play</b> to follow the search, or click a graph to move the query <span class="qmark">★</span>.`)),
     h('nav', { className: 'toc' }, ...[['I', '01', 'Layers'], ['II', '02', 'Greedy descent'], ['III', '03', 'Beam search'], ['IV', '04', 'The proof']].map(([n, no, t]) => h('a', { href: '#plate-' + n, innerHTML: `<span>${no}</span>${t}`, onclick: (e) => { e.preventDefault(); document.getElementById('plate-' + n).scrollIntoView({ behavior: 'smooth' }); } }))),
   );
 
@@ -437,10 +437,10 @@ export function init(root, info) {
       const d = (i) => dist(G, q, i);
       let text;
       if (e.kind === 'start') text = `Start at the entry point, node ${G.entry}, on layer ${G.top} (d² ${d(G.entry)}).`;
-      else if (e.kind === 'hop') text = `Layer ${e.L}: neighbour ${e.cur} is closer (d² ${d(e.cur)}), move there.`;
-      else if (e.kind === 'drop') text = `No neighbour on layer ${e.L + 1} is closer than node ${e.cur}: go down to layer ${e.L}.`;
-      else if (e.kind === 'beam') text = `Layer 0: switch to the beam search, which keeps the ef = ${ef} best nodes found so far.`;
-      else if (e.kind === 'expand') text = `Expand node ${e.c}: ${e.added.length ? `${e.added.join(', ')} join the results` : 'no neighbour beats the results'}${e.evicted.length ? `, pushing out ${e.evicted.join(', ')}` : ''}${e.skipped.length ? `; ${e.skipped.join(', ')} were seen before and are skipped` : ''}.`;
+      else if (e.kind === 'hop') text = `Move to node ${e.cur} on layer ${e.L}. It’s closer to ★ (d² = ${d(e.cur)}).`;
+      else if (e.kind === 'drop') text = `No neighbour is closer. Stay at node ${e.cur} and drop to layer ${e.L}.`;
+      else if (e.kind === 'beam') text = `Start beam search on layer 0. Keep up to ${ef} matches.`;
+      else if (e.kind === 'expand') text = `Check the neighbours of node ${e.c}. ${e.added.length ? `Add ${e.added.join(', ')}.` : 'No new matches.'}${e.evicted.length ? ` Remove ${e.evicted.join(', ')}.` : ''}${e.skipped.length ? ` Skip repeats (${e.skipped.join(', ')}).` : ''}`;
       else text = `Stop: ${e.why}. The answer is ${std.top.join(', ')}.`;
       state.replaceChildren(html('p', 'say', text));
       if (e.visited) state.append(heaps(e));
@@ -451,8 +451,9 @@ export function init(root, info) {
       html('div', 'hl', `Visited set <span>${e.visited.size} nodes</span>`));
     const legend = html('div', 'legend', '<span><i class="k-walk"></i>greedy walk</span><span><i class="k-cand"></i>candidate</span><span><i class="k-kept"></i>result</span><span><i class="k-seen"></i>visited</span>');
     root.append(plate('I', 'A graph in layers', 'HNSW search on a three-layer graph', [p.bar, v.root, p.scrubber, legend], [
-      html('p', '', 'HNSW stores every vector as a node and links it to a few of its nearest neighbours. Each node also draws a random height: every node is on layer 0, about one in four also on layer 1, one in sixteen on layer 2. The upper layers are sparse, so their links are long, like express lanes.'),
-      html('p', '', 'A search starts at a fixed <b>entry point</b> on the top layer and walks greedily: move to the neighbour closest to the query, until no neighbour is closer, then go down a layer from the same node. On layer 0 it switches to a <b>beam search</b> that keeps the <i>ef</i> best nodes found so far instead of one.'),
+      html('p', '', `HNSW represents each passage by a vector and links it to nearby vectors. An HNSW index consists of multiple layers of graphs. Layer 0 contains every vector. Each higher layer contains a smaller subset, allowing the search to traverse faster in earlier steps.`),
+      html('p', '', `The search starts at a fixed <b>entry point</b> on the top layer. At each step it moves to the neighbour closest to the query, provided that neighbour is strictly closer than the current node. Otherwise it drops one layer at the same node.`),
+      html('p', '', `This <b>greedy descent</b> ends on layer 0. From there, a <b>beam search</b> keeps the <i>ef</i> closest nodes found so far. Here <i>ef</i> = ${ef}. In the animation, d² is the squared distance to the query.`),
       state,
     ]));
     moved.push(() => p.set(std.ev.length));
@@ -488,8 +489,8 @@ export function init(root, info) {
           return [html('div', 'blabel', `Layer ${L} loop <span>budget ${B.perMax[L]}, the worst case on this layer</span>`), cells(kinds, now, false)];
         }));
         say.textContent = e.kind === 'start' ? `Start at the entry point, node ${G.entry}, on layer ${G.top}.`
-          : e.kind === 'hop' ? `Layer ${e.L} loop: neighbour ${e.cur} is closer, hop there.`
-          : `Layer ${e.L + 1} loop ends: no neighbour is closer. Start the layer ${e.L} loop${e.L === 0 ? ' (the beam search)' : ''}.`;
+          : e.kind === 'hop' ? `Move to node ${e.cur} on layer ${e.L}. It’s closer to ★.`
+          : `No neighbour is closer. Drop to layer ${e.L}${e.L === 0 ? ' for beam search' : ''}.`;
         slots.replaceChildren();
         return;
       }
@@ -501,13 +502,13 @@ export function init(root, info) {
         html('div', 'blabel', `One walk <span>budget kg = ${kg}, shared by all layers</span>`),
         cells(ag.steps.map((x) => x.kind), k, true));
       if (s.kind === 'stall') {
-        say.textContent = `On layer 0 with budget to spare: the walk stays at ${s.cur}. The step is still checked, so every query has the same shape.`;
+        say.textContent = `The descent is over. This spare step leaves the search at node ${s.cur} on layer 0.`;
         slots.replaceChildren();
         return;
       }
       say.innerHTML = s.kind === 'hop'
-        ? `From ${s.at} on layer ${s.L}, neighbour <b>${s.best}</b> is the closest edge: hop.`
-        : `From ${s.at} on layer ${s.L}, no neighbour is closer, so the <b>down</b> edge wins: same point, layer ${s.L - 1}.`;
+        ? `On layer ${s.L}, <b>${s.best}</b> is the closest neighbour. Move there from node ${s.at}.`
+        : `No neighbour is closer. Follow the <b>down</b> link to node ${s.at} on layer ${s.L - 1}.`;
       const rows = s.slots.map((id) => ({ id, d: d(id) }));
       slots.replaceChildren(html('div', 'srow head', '<span>edge</span><span>to</span><span>d²</span>'),
         ...rows.map((r) => html('div', `srow${r.id === s.best ? ' win' : ''}${r.id === NONE ? ' muted' : ''}`, `<span>neighbour</span><span>${nodeLabel(r.id)}</span><span>${fmt(r.d)}</span>`)),
@@ -525,14 +526,15 @@ export function init(root, info) {
     const R = DEMO_GREEDY, layersR = Object.keys(R.perMax).map(Number).sort((a, b) => b - a);
     const sumR = layersR.reduce((a, L) => a + R.perMax[L], 0), w = (x) => `${(100 * x) / sumR}%`;
     const saving = h('div', { className: 'saving' },
-      html('div', 'sv-head', `What it saves, on the demo's index (${layersR.length + 1} layers, ${N.toLocaleString()} passages)`),
+      html('div', 'sv-head', `Greedy steps on the Wikipedia index (${layersR.length + 1} layers, ${N.toLocaleString()} passages)`),
       html('div', 'sv-row', `<span>A budget per layer</span><span class="sv-bar">${layersR.map((L) => `<i style="width:${w(R.perMax[L])}" title="layer ${L}: ${R.perMax[L]} steps">${R.perMax[L]}</i>`).join('')}</span><b>${sumR}</b>`),
       html('div', 'sv-row sv-sub', `<span></span><span>layers ${layersR.join(', ')}</span><span></span>`),
       html('div', 'sv-row', `<span>One shared budget</span><span class="sv-bar"><i class="one" style="width:${w(R.shared)}">all layers: ${R.shared}</i></span><b>${R.shared}</b>`),
-      html('p', 'sv-note', `Steps needed for all of ${R.n.toLocaleString()} test queries to finish. Each layer's worst case comes from a different query: one that walks far on layer 1 walks little on layer 2. A budget per layer pays for every worst case at once; a shared budget only for the worst total, ${Math.round(100 * (1 - R.shared / sumR))}% fewer steps, each of them ${big.m + 3} rows of the circuit.`));
-    root.append(plate('II', 'Greedy descent: one graph, one budget', `kg = ${kg} steps for all layers, each reading M = ${M} neighbours and one down edge`, [tabs, p.bar, v.root, p.scrubber, legend], [
-      html('p', '', 'HNSW descends with a separate greedy loop on each layer: hop to the closest neighbour until none is closer, then move down. How long each loop runs depends on the query. A circuit cannot loop an unknown number of times, so translated directly, every layer gets its own step budget, sized for the worst query on that layer, and every query pays for all of them.'),
-      html('p', 'idea', '<b>Atlas connects the layers into one graph.</b> Every node gets one more edge, <b>down</b>, to its own copy on the layer below. The copy is the same vector, so it is exactly as far from the query. A walk that only moves to something strictly closer takes the down edge exactly when no neighbour is closer, which is when HNSW would move down anyway. The descent becomes <b>one greedy walk on one graph</b>: the same path, one loop, one budget.'),
+      html('p', 'sv-note', `The longest walks on individual layers came from different queries. Adding those maxima gives ${sumR} steps, but the longest descent across all ${R.n.toLocaleString()} test queries took ${R.shared}. A shared budget saves ${Math.round(100 * (1 - R.shared / sumR))}% of the greedy steps, or ${(sumR - R.shared) * (big.m + 3)} circuit rows.`));
+    root.append(plate('II', 'Why share steps across layers?', `kg = ${kg} steps for all layers, each reading M = ${M} neighbours and one down edge`, [tabs, p.bar, v.root, p.scrubber, legend], [
+      html('p', '', `HNSW runs a separate loop on each upper layer. To put those loops directly into a circuit, we’d have to reserve enough steps for the longest walk on each layer. A query that finishes one layer early couldn’t use the spare steps on the next.`),
+      html('p', 'idea', `Atlas adds a <b>down edge</b> from each upper-layer node to its copy one layer below. Both copies represent the same vector, so they’re equally far from the query. The search follows the down edge whenever no neighbour is strictly closer.`),
+      html('p', '', `That gives us exactly the HNSW descent in a single loop. Each step compares <i>M</i> neighbour slots with the down edge. All layers share a budget of <i>kg</i> steps. Once the walk reaches layer 0, any remaining steps leave it there.`),
       saving, bars, say, slots,
     ]));
     moved.push(() => p.set(frames()));
@@ -559,13 +561,13 @@ export function init(root, info) {
         if (e.kind === 'expand') { v.spokes(e.c, G.nb[0][e.c], 'spoke'); v.mark(e.c, 'sel'); e.skipped.forEach((i) => v.label(i, 'skip', 'mut')); }
         side.replaceChildren(
           html('p', 'say', e.kind === 'beam' ? `Start from node ${e.cur}, where the greedy walk ended.` : e.kind === 'expand'
-            ? `Pop the closest candidate, ${e.c}, and test each neighbour against the worst result.${e.skipped.length ? ` Visited ones (${e.skipped.join(', ')}) are skipped.` : ''}`
+            ? `Check the neighbours of node ${e.c}, the closest candidate.${e.skipped.length ? ` Skip repeats (${e.skipped.join(', ')}).` : ''}`
             : `Stop: ${e.why}.`),
           h('div', { className: 'heaps' },
             h('div', {}, html('div', 'hl', 'Candidates <span>min-heap</span>'), h('div', { className: 'chips' }, ...e.C.map((i) => chip(G, q, i, 'c')))),
             h('div', {}, html('div', 'hl', 'Results <span>max-heap</span>'), h('div', { className: 'chips' }, ...e.W.map((i) => chip(G, q, i, 'w')))),
             html('div', 'hl', `Visited set <span>${e.visited.size} nodes</span>`)),
-          html('p', 'note2', `How many iterations run depends on the query: here ${std.iters}, then the stopping test ends it.`));
+          html('p', 'note2', `For this query, HNSW expands ${std.iters} nodes before it stops.`));
         return;
       }
       const s = ab.steps[k];
@@ -582,8 +584,8 @@ export function init(root, info) {
       side.replaceChildren(
         h('div', { className: 'ribbon' }, ...ab.steps.map((x, i) => h('span', { className: `cell ${x.noop ? 'stall' : 'hop'}${i === k ? ' now' : ''}${i > k ? ' later' : ''}`, textContent: x.noop ? 'idle' : String(x.sel) }))),
         html('p', 'say', s.noop
-          ? `Step ${k + 1} of ${kb}: every row is expanded, so the step selects ∅ and changes nothing.`
-          : `Step ${k + 1} of ${kb}: expand ${s.sel}, the closest unexpanded row. Merge the ${ef} rows with its ${2 * M} neighbour slots, sort, keep the first ${ef}.`),
+          ? `Step ${k + 1} of ${kb}. All nodes in the list have been expanded. The list stays the same.`
+          : `Step ${k + 1} of ${kb}. Expand node ${s.sel} and add its neighbours to the list. Keep the closest ${ef}.`),
         h('div', { className: 'merge' },
           html('div', 'mrow head', '<span>#</span><span>node</span><span>d²</span><span></span>'),
           ...s.sorted.flatMap((r, i) => {
@@ -604,20 +606,21 @@ export function init(root, info) {
     const summary = () => {
       const same = ab.top.length === std.top.length && ab.top.every((x, i) => x === std.top[i]);
       const idle = ab.steps.filter((s) => s.noop).length;
-      verdict.innerHTML = `For this query HNSW expanded ${std.iters} nodes before its stopping test fired; Atlas ran its ${kb} steps, ${idle} of them idle. ` +
+      verdict.innerHTML = `HNSW expanded ${std.iters} nodes. Atlas used ${kb - idle} of its ${kb} steps. ` +
         (same ? `Both return <b>${ab.top.join(', ')}</b> <span class="ok">✓ same answer</span>.`
           : `HNSW returns <b>${std.top.join(', ')}</b>, Atlas <b>${ab.top.join(', ')}</b> <span class="no">✗ the budget of ${kb} steps is too small for this query</span>.`);
     };
     root.append(plate('III', 'Beam search without priority queues', `ef = ${ef} rows, 2M = ${2 * M} neighbour slots, kb = ${kb} steps`, [tabs, p.bar, v.root, p.scrubber, legend], [
-      html('p', '', 'On layer 0, HNSW keeps two priority queues, the <b>candidates</b> still to expand (closest first) and the <i>ef</i> best <b>results</b> so far (worst first, so it can be pushed out), and a <b>visited set</b>. It stops when the closest candidate is farther than the worst result. Heaps, hash sets and a stopping point that depends on the data are all costly to prove.'),
-      html('p', '', `Atlas replaces all three with <b>one sorted list</b> of <i>ef</i> rows, each flagged once expanded. A step:`),
+      html('p', '', `HNSW uses two priority queues on layer 0. A min-heap gives it the closest <b>candidate</b> to expand next. A max-heap holds the <i>ef</i> best <b>results</b>, with the farthest at the top so it’s easy to replace.`),
+      html('p', '', 'A <b>visited set</b> lets HNSW skip neighbours it’s seen before. The search stops when the closest candidate is farther away than the worst result, or when the candidate heap is empty.'),
+      html('p', '', `Maintaining both heaps and the visited set is expensive in a circuit. Atlas keeps <b>one sorted list</b> of ${ef} rows. A flag on each row records whether the search has expanded that node. Here’s what the circuit checks at each step.`),
       html('ol', 'steps2', [
-        '<b>selects</b> the closest unexpanded row; the circuit checks that its distance is at most that of every other unexpanded row;',
-        '<b>reads</b> its 2<i>M</i> neighbour slots from the committed graph and their vectors from the committed embedding table, and computes the distances;',
-        '<b>masks</b> neighbours seen before: they keep their row but get distance δ, so they sink. Instead of a visited set, the prover names the earlier step <i>t′</i> where the node was first seen (0 for the start), and the circuit checks that it was;',
-        `<b>merges</b> the ${ef} rows with the neighbours, sorts them and keeps the first <i>ef</i>. The circuit checks that the output is a permutation of the input with distances in order, and that nothing discarded is closer than what is kept.`,
+        `<b>Select the closest unexpanded node.</b> The circuit compares its distance with every other unexpanded node’s distance.`,
+        `<b>Read its neighbours.</b> Atlas looks up the 2<i>M</i> neighbour slots in the committed graph, fetches the corresponding vectors from the embedding table and computes their squared distances to the query.`,
+        `<b>Skip repeats.</b> For each repeat, the prover points to an earlier step <i>t′</i> where the node appeared (0 for the starting node). The circuit checks that reference and assigns the duplicate a distance of δ, larger than any real distance.`,
+        `<b>Keep the closest ${ef}.</b> Atlas sorts the old list and the new neighbours together. The circuit checks that the sorted rows are a permutation of the input and that no discarded row is closer than a retained one.`,
       ].map((x) => `<li>${x}</li>`).join('')),
-      html('p', '', 'There is no stopping test: Atlas always runs <i>kb</i> steps. Once every row is expanded, a step selects ∅ and changes nothing. Switch between the two to compare them on the graph.'),
+      html('p', '', `Atlas runs exactly <i>kb</i> steps (${kb} here). Once every node in the list has been expanded, the circuit selects ∅ and leaves the list unchanged. Those steps appear as <b>idle</b> in the animation.`),
       verdict, side,
     ]));
     moved.push(() => { summary(); p.set(frames()); });
@@ -658,9 +661,10 @@ export function init(root, info) {
       lab(cx, 180, c, 'tuse');
     });
     root.append(plate('IV', 'What the proof covers', `the live demo: M = ${big.m}, ef = ${big.ef}, kg = kb = ${big.kg}, D = ${D}`, [fig], [
-      html('p', '', `With budgets fixed, the whole search fits one table of fixed shape: <i>kg</i> greedy blocks of <i>M</i> + 3 rows and <i>kb</i> beam blocks of max(<i>ef</i>, 2<i>M</i>) + 2 rows. For the demo that is ${total.toLocaleString()} rows, in a circuit of 2<sup>${k}</sup>, for every query.`),
-      html('p', '', 'Every id, link and vector the search touches is <b>looked up</b> in a table committed once, when the index is built. Atlas uses cq lookups, whose cost to the prover does not grow with the table after a one-time preprocessing, so proving a query depends on the budgets and the dimension, not on how many passages there are.'),
-      html('p', '', 'The verifier key holds the commitments to these tables; its SHA-256 is the <b>index commitment</b> on the search page. The public inputs are the query vector, the entry point and the top-k ids. The path the search took, and every distance along it, stay hidden.'),
+      html('p', '', `A valid proof tells you that the server returned the top <i>k</i> passage IDs from this bounded search. HNSW is approximate, so the graph may still contain a closer passage that the search never visited.`),
+      html('p', '', `The diagram shows the circuit for the Wikipedia index. Each of the ${big.kg} greedy steps takes <i>M</i> + 3 rows. Each of the ${big.kb} beam steps takes max(<i>ef</i>, 2<i>M</i>) + 2. Including the final results, every query uses ${total.toLocaleString()} of the circuit’s 2<sup>${k}</sup> rows.`),
+      html('p', '', `When the server builds the index, it commits to the tables of node IDs, links and vectors. The circuit checks each read against those commitments using <b>cq lookups</b>. After a one-time preprocessing pass, the cost of proving a lookup is independent of the table size. For a fixed graph degree and beam width, the work per query depends on the step budgets and vector dimension.`),
+      html('p', '', `The verification key contains the table commitments. Its SHA-256 hash is the <b>index commitment</b> on the search page. The public inputs are the query vector, the entry point and the top <i>k</i> IDs. The proof reveals neither the search path nor the distances along it.`),
     ]));
   }
 }
