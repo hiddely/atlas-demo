@@ -1,0 +1,447 @@
+// The search widget: the question box, the results and the proof panel. index.html mounts it as the standalone
+// page; embed.js mounts it inside other pages. Everything it fetches besides the service's API (the verifier, its
+// key, the embedding parameters, config.json) is resolved against this module's own address, so a page on another
+// origin gets them from where the demo is hosted.
+const TICK = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="M4.9 8.2l2.1 2.1 4.1-4.4" pathLength="1"/></svg>';
+const TEMPLATE = `
+<form id="form">
+  <input id="q" type="search" placeholder="Ask something…" autocomplete="off">
+  <button id="go" disabled>Search</button>
+</form>
+<div class="under"><div id="status"></div></div>
+<div class="bar" id="bar" hidden><i></i></div>
+<div class="ex">
+  <button id="ex-toggle" class="ex-toggle" type="button" aria-expanded="true" aria-controls="ex-body">Example questions</button>
+  <div class="ex-wrap" id="ex-body"><div><div class="examples" id="examples"></div></div></div>
+</div>
+<div id="commit" hidden><span>Index commitment</span><code id="commit-hash"></code><span id="commit-note"></span></div>
+
+<section id="proof" hidden>
+  <div class="verdict">
+    <div class="working" id="working">
+      <svg class="spark" id="spark" viewBox="-13 -13 26 26" aria-hidden="true"></svg>
+      <span class="phase" id="phase">Proving</span><span class="elapsed" id="elapsed"></span>
+    </div>
+    <span class="hint" id="hint"></span>
+    <span class="badge" id="badge" hidden></span>
+    <span class="facts" id="facts"></span>
+    <button id="toggle" type="button" aria-expanded="false" aria-controls="details" hidden>What was proved?</button>
+  </div>
+  <div id="details" hidden></div>
+</section>
+
+<section id="results" hidden></section>
+
+<footer id="footer"></footer>
+`;
+
+const el = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props);
+  for (const k of kids) e.append(k);
+  return e;
+};
+const EXAMPLES = [
+  'How do plants turn sunlight into chemical energy?',
+  'What caused the fall of the Western Roman Empire?',
+  'How do vaccines protect against disease?',
+  'What happens inside a black hole?',
+  'Who invented the printing press with movable type?',
+  'Why did the dinosaurs go extinct?',
+  'What is natural selection?',
+];
+const ms = (x) => x >= 1000 ? (x / 1000).toFixed(2) + ' s' : x >= 10 ? Math.round(x) + ' ms' : x.toFixed(1) + ' ms';
+const kb = (b) => (b / 1000).toFixed(1) + ' kB';
+const hex = (bytes) => Array.from(bytes, (x) => x.toString(16).padStart(2, '0')).join('');
+
+const wikiUrl = (c) => {
+  const title = encodeURIComponent(c.title.replace(/ /g, '_'));
+  const anchor = c.section ? encodeURIComponent(c.section.replace(/ /g, '_')) : '';
+  // Up to three runs of six words, each from inside one sentence. Footnote markers on the rendered page mostly
+  // sit after punctuation; where one falls inside a run, that run does not match and another one does.
+  const quotes = [];
+  for (const line of c.text.split('\n')) {
+    if (/^==.*==\s*$/.test(line.trim())) continue;
+    for (const sentence of line.split(/[.!?;:,()"]/)) {
+      const words = sentence.trim().split(/\s+/).slice(1, 7);
+      if (words.length === 6 && quotes.length < 3) quotes.push(words.join(' '));
+    }
+  }
+  const text = quotes.map((q) => 'text=' + encodeURIComponent(q).replace(/-/g, '%2D')).join('&');
+  return `https://en.wikipedia.org/w/index.php?title=${title}&oldid=${c.revid}#${anchor}` + (text ? `:~:${text}` : '');
+};
+
+// Consecutive passages of one article as paragraphs and headings. Passages are cut at token boundaries, so
+// they are joined before splitting into lines; text outside the retrieved passage is marked as context.
+function render(parts, main) {
+  const frag = document.createDocumentFragment();
+  const full = parts.map((c) => c.text).join('');
+  const from = parts.slice(0, parts.indexOf(main)).reduce((n, c) => n + c.text.length, 0), to = from + main.text.length;
+  const last = parts[parts.length - 1];
+  let at = 0, first = true;
+  for (const line of full.split('\n')) {
+    const start = at; at += line.length + 1;
+    if (!line.trim()) continue;
+    const h = line.trim().match(/^==+\s*(.*?)\s*==+$/);
+    const node = el(h ? 'h4' : 'p');
+    if (h) node.textContent = h[1];
+    else {
+      const cuts = [0, from - start, to - start, line.length].map((x) => Math.min(line.length, Math.max(0, x)));
+      if (first && parts[0].index > 0) node.append('… ');
+      for (let i = 0; i < 3; i++) if (cuts[i + 1] > cuts[i]) node.append(el('span', { className: i === 1 ? '' : 'ctx', textContent: line.slice(cuts[i], cuts[i + 1]) }));
+    }
+    first = false;
+    frag.append(node, ' ');
+  }
+  if (last.index + 1 < last.of && frag.lastElementChild) frag.lastElementChild.append(' …');
+  return frag;
+}
+
+// Fills `host` with the widget and starts it. `lazy` waits for the reader's first move before downloading the
+// verifier and the embedding model, for pages where the widget is not the main thing; `home` adds a link to the
+// standalone page; `dtype` picks the embedding model's weights (q8, fp16 or fp32).
+export function mount(host, { base = new URL('.', import.meta.url), lazy = false, home = '', dtype = 'fp16' } = {}) {
+  host.innerHTML = TEMPLATE;
+  const $ = (id) => host.querySelector('#' + id);
+  const at = (path) => new URL(path, base).href;
+  const status = (s, bad = false) => { $('status').textContent = s; $('status').className = bad ? 'bad' : ''; };
+
+  let embed = null, info = null, busy = false, verifier = null, manifest = null, API = '';
+  let started = false, queued = false;
+
+  for (const q of EXAMPLES) {
+    $('examples').append(el('button', { className: 'chip', type: 'button', textContent: q, onclick: () => { $('q').value = q; run(); } }));
+  }
+  const main = host;
+  // The examples fold away once a search starts, so the answer sits right under the box; the toggle opens them again.
+  const examples = (open) => {
+    main.classList.toggle('collapsed', !open);
+    $('ex-toggle').setAttribute('aria-expanded', String(open));
+    $('ex-body').inert = !open;
+  };
+  $('ex-toggle').addEventListener('click', () => examples(main.classList.contains('collapsed')));
+
+  // While the server proves: a small grid, like the rows and columns of the circuit, lit by a passing wave; a verb
+  // that changes; and a clock.
+  const proving = (() => {
+    const NS = 'http://www.w3.org/2000/svg', N = 4, S = 4.6, G = 1.8, cells = [];
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const x = document.createElementNS(NS, 'rect');
+      const o = -(N * S + (N - 1) * G) / 2;
+      Object.entries({ x: o + c * (S + G), y: o + r * (S + G), width: S, height: S, rx: 1.2 }).forEach(([k, v]) => x.setAttribute(k, v.toFixed(2)));
+      $('spark').append(x); cells.push([r, c, x]);
+    }
+    const VERBS = ['Proving', 'Committing', 'Interpolating', 'Looking up', 'Permuting', 'Constraining', 'Folding', 'Opening'];
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let raf = 0, t0 = 0, cycle = 0, v = 0;
+    const draw = (t) => {
+      for (const [r, c, x] of cells) {
+        const w = Math.sin(t / 240 - (r + c) * 0.75);
+        x.setAttribute('opacity', still ? 0.6 : (0.16 + 0.84 * Math.max(0, w) ** 2).toFixed(2));
+      }
+      $('elapsed').textContent = ((t - t0) / 1000).toFixed(1) + 's';
+      if (!still) raf = requestAnimationFrame(draw);
+    };
+    const phase = (text) => {
+      $('phase').classList.add('swap');
+      setTimeout(() => { $('phase').textContent = text; $('phase').classList.remove('swap'); }, 180);
+    };
+    return {
+      start() {
+        this.stop();
+        t0 = performance.now(); v = 0;
+        $('phase').textContent = VERBS[0] + '…';
+        $('working').hidden = false;
+        cycle = setInterval(() => { v = (v + 1 + Math.floor(Math.random() * 2)) % VERBS.length; phase(VERBS[v] + '…'); }, 1300);
+        raf = requestAnimationFrame(draw);
+      },
+      finish(text) { clearInterval(cycle); phase(text); },
+      stop() { cancelAnimationFrame(raf); clearInterval(cycle); $('working').hidden = true; },
+    };
+  })();
+  $('form').addEventListener('submit', (e) => { e.preventDefault(); run(); });
+  $('toggle').addEventListener('click', () => {
+    $('details').hidden = !$('details').hidden;
+    $('toggle').setAttribute('aria-expanded', String(!$('details').hidden));
+  });
+
+  // The heavy downloads: the verifier with its key, and the embedding model.
+  function start() {
+    if (started) return;
+    started = true;
+    loadVerifier().catch((e) => status('Could not load the verifier: ' + e.message, true));
+    loadModel().catch((e) => status('Could not load the embedding model: ' + e.message, true));
+    ready();
+  }
+
+  function ready() {
+    const ok = embed && verifier && info && info.ready && !busy;
+    $('go').disabled = started && !ok;
+    if (embed && info && !info.ready) status('The prover is loading its setup…');
+    else if (ok && $('status').dataset.idle !== '0') status('');
+    if (ok && queued) { queued = false; run(); } // a question asked while things were still loading
+    return ok;
+  }
+
+  async function loadInfo() {
+    for (;;) {
+      try {
+        info = await (await fetch(API + '/api/info')).json();
+        footer();
+        ready();
+        if (info.ready) return;
+      } catch { status('Cannot reach the server.', true); }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+
+  async function loadModel() {
+    const params = await (await fetch(at('params.json'))).json();
+    const buf = new Float32Array(await (await fetch(at(params.pca.file))).arrayBuffer());
+    const { in_dim: D, out_dim: d } = params.pca, { lo, hi } = params.quant;
+    const mean = buf.subarray(0, D), W = buf.subarray(D);
+    status(`Loading the embedding model (${params.model.browser_id}, ${dtype})…`);
+    $('bar').hidden = false;
+    const { pipeline } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
+    const extractor = await pipeline('feature-extraction', params.model.browser_id, {
+      dtype,
+      progress_callback: (p) => {
+        if (p.status === 'progress' && p.file && p.file.endsWith('.onnx') && p.total) {
+          $('bar').firstElementChild.style.width = (100 * p.loaded / p.total).toFixed(1) + '%';
+          status(`Downloading the embedding model: ${(p.loaded / 1e6).toFixed(0)} of ${(p.total / 1e6).toFixed(0)} MB (kept by your browser afterwards)`);
+        }
+      },
+    });
+    $('bar').hidden = true;
+    // Centre, project, normalise, then the corpus's affine map onto bytes: the pipeline's quantisation.
+    embed = async (text) => {
+      const out = await extractor(params.model.query_prefix + text, { pooling: params.model.pooling, normalize: params.model.normalize });
+      const e = out.data, p = new Float64Array(d);
+      for (let i = 0; i < D; i++) { const x = e[i] - mean[i]; if (x !== 0) for (let j = 0; j < d; j++) p[j] += x * W[i * d + j]; }
+      let s = 0; for (const x of p) s += x * x; s = Math.sqrt(s) || 1;
+      return Array.from(p, (x) => Math.min(255, Math.max(0, Math.round((x / s - lo) * 255 / (hi - lo)))));
+    };
+    ready();
+  }
+
+  // The verifier (verifier.wasm) and the key it checks proofs against (vk.bin) ship with the demo's page, not with the answer.
+  async function loadVerifier() {
+    let ex;
+    const env = {
+      atlas_random: (p, n) => { for (let o = 0; o < n; o += 65536) crypto.getRandomValues(new Uint8Array(ex.memory.buffer, p + o, Math.min(65536, n - o))); },
+      atlas_log: (p, n) => console.warn('[verifier]', new TextDecoder().decode(new Uint8Array(ex.memory.buffer, p, n))),
+    };
+    const [wasm, vk] = await Promise.all([
+      fetch(at('verifier.wasm')).then((r) => r.arrayBuffer()).then((b) => WebAssembly.instantiate(b, { env })),
+      fetch(at('vk.bin')).then((r) => { if (!r.ok) throw new Error('no verifier key'); return r.arrayBuffer(); }).then((b) => new Uint8Array(b)),
+    ]);
+    ex = wasm.instance.exports;
+    const put = (bytes) => { const p = ex.atlas_alloc(bytes.length); new Uint8Array(ex.memory.buffer, p, bytes.length).set(bytes); return [p, bytes.length]; };
+    const [kp, kn] = put(vk);
+    if (ex.atlas_load_key(kp, kn) !== 1) throw new Error('the verifier key does not decode');
+    ex.atlas_free(kp, kn);
+    const commitment = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', vk)));
+    verifier = {
+      commitment, keyBytes: vk.length,
+      entry: [Number(ex.atlas_key_field(0)), Number(ex.atlas_key_field(1))],
+      // Does `proof` show that searching for `query` returns exactly `topK`, from the key's entry point?
+      verify(query, topK, proof) {
+        const bufs = [put(Uint8Array.from(query)), put(new Uint8Array(Uint32Array.from(topK).buffer)), put(proof)];
+        let ok = false;
+        try { ok = ex.atlas_verify(bufs[0][0], query.length, bufs[1][0], topK.length, bufs[2][0], proof.length) === 1; }
+        catch (e) { console.warn('[verifier]', e); }
+        bufs.forEach(([p, n]) => ex.atlas_free(p, n));
+        return ok;
+      },
+    };
+    $('commit-hash').textContent = commitment;
+    $('commit-note').textContent = `SHA-256 of the ${kb(vk.length)} verifier key your browser checks proofs against`;
+    $('commit').hidden = false;
+    ready();
+  }
+
+  function resultCard(c, rank) {
+    const parts = [c]; // the passages shown, in article order
+    const text = el('div', { className: 'text' }, render(parts, c));
+    const card = el('article', { className: 'result' });
+    const where = el('span', { className: 'where' });
+    const more = el('button', { type: 'button', textContent: 'Show full passage' });
+    const earlier = el('button', { type: 'button', className: 'more-ctx', textContent: '↑ Earlier text' });
+    const later = el('button', { type: 'button', className: 'more-ctx', textContent: '↓ Later text' });
+    const refresh = () => {
+      const lo = parts[0], hi = parts[parts.length - 1];
+      earlier.disabled = lo.index === 0; later.disabled = hi.index + 1 === hi.of;
+      where.textContent = parts.length === 1 ? `passage ${c.index + 1} of ${c.of}` : `passages ${lo.index + 1}–${hi.index + 1} of ${c.of}`;
+    };
+    more.onclick = () => { more.textContent = card.classList.toggle('open') ? 'Collapse' : 'Show full passage'; };
+    const extend = async (dir) => {
+      const edge = dir < 0 ? parts[0] : parts[parts.length - 1];
+      const ctx = await (await fetch(API + '/api/context/' + edge.chunk_id)).json();
+      const add = dir < 0 ? ctx.prev : ctx.next;
+      if (!add) return;
+      if (dir < 0) parts.unshift(add); else parts.push(add);
+      text.replaceChildren(render(parts, c));
+      refresh();
+    };
+    earlier.onclick = () => extend(-1);
+    later.onclick = () => extend(1);
+    refresh();
+    card.style.setProperty('--i', rank - 1);
+    card.classList.add('in');
+    card.style.animationDelay = (rank - 1) * 35 + 'ms';
+    card.append(
+      el('div', { className: 'rank' }, String(rank), Object.assign(el('span', { className: 'tick', title: 'Covered by the proof' }), { innerHTML: TICK })),
+      el('div', {},
+        el('div', { className: 'head' },
+          el('a', { className: 'title', href: wikiUrl(c), target: '_blank', rel: 'noopener', textContent: c.title }),
+          el('span', { className: 'section', textContent: c.section }),
+          el('span', { className: 'dist', title: 'Squared distance between the 8-bit query and passage vectors', textContent: 'd² = ' + c.dist.toLocaleString() })),
+        text,
+        el('div', { className: 'actions' }, more, earlier, later,
+          el('a', { href: wikiUrl(c), target: '_blank', rel: 'noopener', textContent: 'Open in Wikipedia ↗' }), where)));
+    return card;
+  }
+
+  function showProof(r, pr, embedMs, check) {
+    const p = pr.proof, t = pr.timing;
+    proving.stop();
+    $('hint').hidden = true;
+    $('badge').hidden = false; $('toggle').hidden = false;
+    $('badge').className = (check.ok ? 'badge' : 'badge bad') + ' pop';
+    $('badge').textContent = check.ok ? '✓ Proof verified in your browser' : '✗ Proof rejected by your browser';
+    $('facts').textContent = check.ok ? `${kb(p.bytes)} proof, checked in ${ms(check.ms)}` : check.why;
+    const steps = el('div', { className: 'steps' }, ...[
+      ['Embed', embedMs, 'in your browser'], ['Search', t.search_ms, 'server'],
+      ['Prove', p.prove_ms, t.wait_ms > 50 ? `server, after ${ms(t.wait_ms)} in line` : 'server'], ['Verify', check.ms, 'in your browser'],
+    ].map(([name, v, where]) => el('div', {}, el('small', { textContent: name }), el('b', { textContent: ms(v) }), el('small', { textContent: where }))));
+
+    const b = info.budget, m = manifest;
+    const linkish = (text, onclick) => el('button', { type: 'button', className: 'linkish', textContent: text, onclick });
+    const download = linkish(`Download the proof (${kb(p.bytes)})`, () => {
+      const a = el('a', { href: URL.createObjectURL(new Blob([check.proof])), download: 'atlas-proof.bin' });
+      a.click(); URL.revokeObjectURL(a.href);
+    });
+    // The same check on an answer the server did not give: the first two results swapped.
+    const forged = el('span', {});
+    const forge = linkish('Check a forged answer', () => {
+      const swapped = pr.public.top_k.slice(); [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
+      const t0 = performance.now(), ok = verifier.verify(check.query, swapped, check.proof);
+      forged.textContent = ok ? ' The swapped results were accepted, which should not happen.'
+        : ` With the first two results swapped, the same proof is rejected (${ms(performance.now() - t0)}).`;
+    });
+    $('details').replaceChildren(
+      el('h3', { textContent: 'Timing' }), steps,
+      el('h3', { textContent: 'Statement' }),
+      el('p', { textContent: `Running the fixed-budget HNSW search (greedy descent of ${b.kg} steps, then ${b.kb} beam steps of width ${b.ef}) for the query vector below, from the index's entry point, on the committed graph of ${info.nodes.toLocaleString()} passages, yields exactly these ${b.top_k} passage ids in this order.` }),
+      el('h3', { textContent: 'Public inputs' }),
+      el('p', { textContent: 'Query vector (128 bytes, computed in your browser):' }),
+      el('p', { className: 'mono', textContent: check.query.map((x) => x.toString(16).padStart(2, '0')).join(' ') }),
+      el('p', { textContent: `Entry point: passage ${verifier.entry[0] - 1} on layer ${verifier.entry[1]} (fixed by the verifier key). Results: passages ${pr.public.top_k.map((x) => x ? x - 1 : '∅').join(', ')}.` }),
+      el('h3', { textContent: 'Commitments' }),
+      el('p', { textContent: `Index commitment (SHA-256 of the verifier key, which holds the commitments to the embedding and graph tables):` }),
+      el('p', { className: 'mono hash', textContent: verifier.commitment }),
+      el('p', { textContent: `Corpus: ${m.corpus.articles.toLocaleString()} articles (${m.corpus.source}), revisions up to ${m.corpus.latest_revision.slice(0, 10)}. Merkle root over the passage texts:` }),
+      el('p', { className: 'mono hash', textContent: m.chunk_tree.root }),
+      el('p', {}, download, ' · ', forge, forged),
+      el('div', { className: 'note', textContent: 'Development build. Your browser verified which passage ids the search returns. The text shown for each id comes from the server and is not yet checked against the Merkle root.' + (info.srs === 'toy' ? ' The setup uses a development SRS with a known trapdoor, under which proofs can be forged.' : '') }),
+    );
+  }
+
+  // The proof panel without a verdict yet, or with only `error` (no proof came).
+  function proofPending(n) {
+    $('proof').hidden = false; $('details').hidden = true; $('toggle').setAttribute('aria-expanded', 'false');
+    $('badge').hidden = true; $('toggle').hidden = true; $('facts').textContent = '';
+    $('hint').hidden = false; $('hint').textContent = `the server is proving these ${n} results`;
+    proving.start();
+  }
+  function proofFailed(error) {
+    proving.stop();
+    $('hint').hidden = true;
+    $('badge').hidden = false; $('badge').className = 'badge bad pop'; $('badge').textContent = '✗ No proof';
+    $('facts').textContent = error;
+  }
+  function markResults(ok, why) {
+    $('results').className = ok ? 'verified' : 'rejected';
+    if (!ok) $('results').prepend(el('div', { className: 'rejected-note', textContent: why + ' These results are not vouched for.' }));
+  }
+  const skeleton = (n) => Array.from({ length: n }, () => el('div', { className: 'skel' }, el('i'), el('i'), el('i'), el('i')));
+  const paint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 120)));
+
+  let current = 0;
+  async function run() {
+    const text = $('q').value.trim();
+    if (!text) return;
+    start();
+    if (!ready()) { if (!busy) queued = true; return; }
+    const me = ++current, stale = () => me !== current;
+    examples(false);
+    busy = true; $('status').dataset.idle = '0'; ready();
+    status('');
+    proving.stop(); $('proof').hidden = true;
+    $('results').className = ''; $('results').replaceChildren(...skeleton(3)); $('results').hidden = false;
+    let r = null;
+    try {
+      // 1. Results: embed here, search there. They are shown at once, marked as not yet proved.
+      const t0 = performance.now();
+      const q = await embed(text);
+      const embedMs = performance.now() - t0;
+      const res = await fetch(API + '/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q }) });
+      r = await res.json();
+      if (!res.ok) throw new Error(r.error || res.statusText);
+      if (stale()) return;
+      $('results').className = 'pending';
+      $('results').replaceChildren(...r.results.map((c, i) => resultCard(c, i + 1)));
+      busy = false; ready(); // a new search may start while this one is proved
+      proofPending(r.results.length);
+
+      // 2. The proof, once the prover gets to it.
+      const pres = await fetch(API + '/api/proof/' + r.proof_id);
+      const pr = await pres.json();
+      if (stale()) return;
+      if (!pres.ok) throw new Error(pr.error || pres.statusText);
+      proving.finish('Verifying in your browser…');
+      await paint();
+      if (stale()) return;
+      // Verify with the vector computed here, never one echoed by the server; the passages shown must be
+      // the proof's public results, in order.
+      const proof = Uint8Array.from(atob(pr.proof.base64), (ch) => ch.charCodeAt(0));
+      const t1 = performance.now();
+      const check = { query: q, proof, ok: verifier.verify(q, pr.public.top_k, proof), why: 'The proof does not match this query and these results.' };
+      check.ms = performance.now() - t1;
+      const ids = pr.public.top_k.filter((x) => x).map((x) => x - 1);
+      if (check.ok && (ids.length !== r.results.length || r.results.some((c, i) => c.chunk_id !== ids[i]))) {
+        check.ok = false; check.why = 'The passages shown are not the ones the proof is about.';
+      }
+      showProof(r, pr, embedMs, check);
+      markResults(check.ok, check.why);
+      if (!check.ok) status('The server\'s answer failed verification.', true);
+      window.lastSearch = { query: text, response: r, proof: pr, embedMs, check };
+    } catch (e) {
+      if (stale()) return;
+      if (!r || !r.results) { $('results').hidden = true; $('proof').hidden = true; status('Search failed: ' + e.message, true); }
+      else { proofFailed(e.message); markResults(false, 'No proof came for these results.'); }
+    } finally {
+      if (!stale()) { busy = false; ready(); }
+    }
+  }
+
+  function footer() {
+    if (!info || !manifest) return;
+    const m = manifest;
+    $('footer').replaceChildren(
+      el('p', { textContent: `Corpus: ${m.corpus.articles.toLocaleString()} articles from ${m.corpus.source} (level 3), split into ${info.nodes.toLocaleString()} passages. Text from Wikipedia, ${m.corpus.license}; each result links to the exact revision used.` }),
+      el('p', { textContent: `Embedding: ${m.model.id}, reduced to ${m.pca.out_dim} dimensions and 8 bits per coordinate.` }));
+    if (home) $('footer').append(el('p', {}, el('a', { href: home, target: '_blank', rel: 'noopener', textContent: 'Open the demo on its own page ↗' })));
+  }
+
+  (async () => {
+    // config.json, if the page is hosted apart from the service: {"api": "https://…"}.
+    try { API = ((await (await fetch(at('config.json'))).json()).api || '').replace(/\/$/, ''); } catch {}
+    manifest = await (await fetch(at('manifest.json'))).json();
+    loadInfo();
+    if (!lazy) return start();
+    status(`The first search downloads the embedding model${dtype === 'fp16' ? ' (67 MB)' : ''}; your browser keeps it afterwards.`);
+    $('q').addEventListener('focus', start, { once: true });
+  })().catch((e) => status('Could not load the demo: ' + e.message, true));
+
+  return { get info() { return info; } };
+}
