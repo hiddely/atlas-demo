@@ -1,6 +1,6 @@
 # Atlas demo: verifiable search over Wikipedia
 
-Static front end of the Atlas demo, served at <https://hiddely.github.io/atlas-demo/>.
+Static front end of the Atlas demo, served at <https://atlas.pps-lab.com/>.
 
 You type a question; the page embeds it locally, sends a 128-byte vector to the search service, and gets
 back passages from Wikipedia together with a zero-knowledge proof that these are exactly the results of the
