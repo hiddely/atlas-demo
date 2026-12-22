@@ -34,6 +34,21 @@ form { display: flex; gap: 8px; }
 .bar { height: 3px; background: var(--line); border-radius: 2px; margin-top: 6px; overflow: hidden; }
 .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 
+/* On a phone or mobile data: ask before the model downloads; a search before that shakes the question. */
+.ask { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-top: 10px; padding: 10px 14px;
+       font-size: 13.5px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+       transition: background .3s, border-color .3s; }
+.ask[hidden] { display: none; }
+.ask p { margin: 0; flex: 1 1 240px; line-height: 1.45; }
+.ask strong { color: var(--ink); font-weight: 600; transition: color .3s; }
+#ask-go { padding: 6px 14px; border-radius: 7px; border: 1px solid var(--accent); background: var(--accent-bg); color: var(--accent);
+          font-weight: 600; white-space: nowrap; }
+#ask-go:hover { background: var(--accent); color: var(--bg); }
+.ask.nudge { background: var(--warn-bg); border-color: var(--warn); animation: nudge .5s cubic-bezier(.3,.7,.3,1); }
+.ask.nudge strong { color: var(--warn); }
+@keyframes nudge { 20% { transform: translateX(-6px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+@media (prefers-reduced-motion: reduce) { .ask.nudge { animation: none; } }
+
 /* The examples: a disclosure that is open at first and folds away once a search starts. */
 .ex { margin-top: 2px; }
 .ex-toggle { display: inline-flex; align-items: center; gap: 7px; background: none; border: 0; padding: 2px 0; font-size: 13px; color: var(--muted); }

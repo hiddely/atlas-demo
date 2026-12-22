@@ -8,6 +8,10 @@ const TEMPLATE = `
   <input id="q" type="search" placeholder="Ask something…" autocomplete="off">
   <button id="go" disabled>Search</button>
 </form>
+<div class="ask" id="ask" hidden>
+  <p><strong id="ask-lead">On a phone or mobile data?</strong> Searching runs a <span id="ask-mb">small</span> embedding model in your browser. It downloads once, and your browser keeps it.</p>
+  <button id="ask-go" type="button">Download the model</button>
+</div>
 <div class="under"><div id="status"></div></div>
 <div class="bar" id="bar" hidden><i></i></div>
 <div class="ex">
@@ -49,6 +53,26 @@ const EXAMPLES = [
   'Why did the dinosaurs go extinct?',
   'What is natural selection?',
 ];
+// The embedding model's weights per dtype (Xenova/bge-small-en-v1.5): download size in MB and file name.
+const MODEL_MB = { fp16: 67, q8: 34, fp32: 133 };
+const MODEL_FILE = { fp16: 'model_fp16.onnx', q8: 'model_quantized.onnx', fp32: 'model.onnx' };
+
+// A phone or tablet, or a connection that says it is cellular, slow or saving data: worth asking before 67 MB.
+async function metered() {
+  const c = navigator.connection;
+  if (c && (c.saveData || c.type === 'cellular' || /(^|-)[23]g$/.test(c.effectiveType || ''))) return true;
+  if (navigator.userAgentData) return navigator.userAgentData.mobile;
+  return /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+}
+
+// Has the browser kept the model from an earlier visit? transformers.js stores it in this Cache Storage bucket.
+async function cached(dtype) {
+  try {
+    const keys = await (await caches.open('transformers-cache')).keys();
+    return keys.some((r) => r.url.endsWith('/' + (MODEL_FILE[dtype] || '')));
+  } catch { return false; }
+}
+
 const ms = (x) => x >= 1000 ? (x / 1000).toFixed(2) + ' s' : x >= 10 ? Math.round(x) + ' ms' : x.toFixed(1) + ' ms';
 const kb = (b) => (b / 1000).toFixed(1) + ' kB';
 const hex = (bytes) => Array.from(bytes, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -107,6 +131,8 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
 
   let embed = null, info = null, busy = false, verifier = null, manifest = null, API = '';
   let started = false, queued = false;
+  // On a phone or a metered connection the model waits for the reader's go-ahead (`ask`), not just a first move.
+  let ask = false, modelStarted = false;
 
   for (const q of EXAMPLES) {
     $('examples').append(el('button', { className: 'chip', type: 'button', textContent: q, onclick: () => { $('q').value = q; run(); } }));
@@ -166,16 +192,33 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
 
   // The heavy downloads: the verifier with its key, and the embedding model.
   function start() {
-    if (started) return;
-    started = true;
-    loadVerifier().catch((e) => status('Could not load the verifier: ' + e.message, true));
-    loadModel().catch((e) => status('Could not load the embedding model: ' + e.message, true));
+    if (!started) {
+      started = true;
+      loadVerifier().catch((e) => status('Could not load the verifier: ' + e.message, true));
+    }
+    if (!ask && !modelStarted) {
+      modelStarted = true;
+      loadModel().catch((e) => status('Could not load the embedding model: ' + e.message, true));
+    }
     ready();
   }
 
+  // Asking first: a search before the go-ahead points at the question instead.
+  const nudge = () => {
+    $('ask-lead').textContent = 'Download the model first to search.';
+    $('ask').classList.remove('nudge'); void $('ask').offsetWidth; $('ask').classList.add('nudge');
+    $('ask-go').focus({ preventScroll: true });
+    $('form').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); // the box and the question under it
+  };
+  $('ask-go').addEventListener('click', () => {
+    ask = false; $('ask').hidden = true;
+    if ($('q').value.trim()) queued = true; // the question they tried, once the model is in
+    start();
+  });
+
   function ready() {
     const ok = embed && verifier && info && info.ready && !busy;
-    $('go').disabled = started && !ok;
+    $('go').disabled = started && !ok && !ask;
     if (embed && info && !info.ready) status('The prover is loading its setup…');
     else if (ok && $('status').dataset.idle !== '0') status('');
     if (ok && queued) { queued = false; run(); } // a question asked while things were still loading
@@ -371,6 +414,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     const text = $('q').value.trim();
     if (!text) return;
     start();
+    if (ask) return nudge();
     if (!ready()) { if (!busy) queued = true; return; }
     const me = ++current, stale = () => me !== current;
     examples(false);
@@ -438,8 +482,14 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     try { API = ((await (await fetch(at('config.json'))).json()).api || '').replace(/\/$/, ''); } catch {}
     manifest = await (await fetch(at('manifest.json'))).json();
     loadInfo();
+    const mb = MODEL_MB[dtype];
+    if (await metered() && !(await cached(dtype))) {
+      ask = true;
+      if (mb) { $('ask-mb').textContent = mb + ' MB'; $('ask-go').textContent = `Download the model (${mb} MB)`; }
+      $('ask').hidden = false;
+    }
     if (!lazy) return start();
-    status(`The first search downloads the embedding model${dtype === 'fp16' ? ' (67 MB)' : ''}; your browser keeps it afterwards.`);
+    if (!ask) status(`The first search downloads the embedding model${mb ? ` (${mb} MB)` : ''}; your browser keeps it afterwards.`);
     $('q').addEventListener('focus', start, { once: true });
   })().catch((e) => status('Could not load the demo: ' + e.message, true));
 
