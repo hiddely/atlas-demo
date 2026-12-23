@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Atlas: verifiable search over Wikipedia</title>
-<link rel="stylesheet" href="app.css">
-<link rel="stylesheet" href="how.css">
+<link rel="stylesheet" href="app.css?v=3">
+<link rel="stylesheet" href="how.css?v=3">
 <style>
   body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); }
   main { max-width: 780px; margin: 0 auto; padding: 36px 20px 80px; }
@@ -35,7 +35,8 @@
 </main>
 <article id="how" hidden></article>
 <script type="module">
-// The ?v= on the two scripts: browsers and the CDN keep them for hours, so change it when either script changes.
+// The ?v= on the scripts here and the stylesheets above: browsers and the CDN keep those files for hours, so change
+// it (here and in embed.js) when any of them changes.
 import { mount } from './app.js?v=3';
 const $ = (id) => document.getElementById(id);
 const app = mount($('app'), { dtype: new URLSearchParams(location.search).get('dtype') || 'fp16' });
