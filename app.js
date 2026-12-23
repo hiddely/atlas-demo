@@ -2,7 +2,7 @@
 // page; embed.js mounts it inside other pages. Everything it fetches besides the service's API (the verifier, its
 // key, the embedding parameters, config.json) is resolved against this module's own address, so a page on another
 // origin gets them from where the demo is hosted.
-const TICK = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="M4.9 8.2l2.1 2.1 4.1-4.4" pathLength="1"/></svg>';
+const TICK = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path class="yes" d="M4.9 8.2l2.1 2.1 4.1-4.4" pathLength="1"/><path class="no" d="M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6"/></svg>';
 const TEMPLATE = `
 <form id="form">
   <input id="q" type="search" placeholder="Ask something…" autocomplete="off">
@@ -30,6 +30,11 @@ const TEMPLATE = `
     <span class="badge" id="badge" hidden></span>
     <span class="facts" id="facts"></span>
     <button id="toggle" type="button" aria-expanded="false" aria-controls="details" hidden>What was proved?</button>
+  </div>
+  <div class="named" id="named" hidden>
+    <div class="named-label">The proof names these passages, in this order</div>
+    <ol class="slots" id="slots"></ol>
+    <p class="named-hint" id="named-hint"></p>
   </div>
   <div id="details" hidden></div>
 </section>
@@ -334,13 +339,22 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     card.style.setProperty('--i', rank - 1);
     card.classList.add('in');
     card.style.animationDelay = (rank - 1) * 35 + 'ms';
+    card.dataset.id = c.chunk_id;
+    const grip = el('button', { className: 'grip', type: 'button' }, Object.assign(el('span', { className: 'tick' }), { innerHTML: TICK }));
+    grip.addEventListener('pointerdown', (e) => drag(e, card));
+    grip.addEventListener('keydown', (e) => shiftKey(e, card));
+    card.addEventListener('pointerenter', () => point(c.chunk_id, true));
+    card.addEventListener('pointerleave', () => point(c.chunk_id, false));
     card.append(
-      el('div', { className: 'rank' }, String(rank), Object.assign(el('span', { className: 'tick', title: 'Covered by the proof' }), { innerHTML: TICK })),
-      el('div', {},
+      el('div', { className: 'rank' }, grip),
+      el('div', { className: 'body' },
         el('div', { className: 'head' },
+          el('span', { className: 'num', textContent: rank }),
           el('a', { className: 'title', href: wikiUrl(c), target: '_blank', rel: 'noopener', textContent: c.title }),
           el('span', { className: 'section', textContent: c.section }),
-          el('span', { className: 'dist', title: 'Squared distance between the 8-bit query and passage vectors', textContent: 'd² = ' + c.dist.toLocaleString() })),
+          el('span', { className: 'dist' },
+            el('span', { className: 'pid', title: 'The passage\'s id in the index', textContent: '#' + c.chunk_id }), ' · ',
+            el('span', { title: 'Squared distance between the 8-bit query and passage vectors', textContent: 'd² = ' + c.dist.toLocaleString() }))),
         text,
         el('div', { className: 'actions' }, more, earlier, later,
           el('a', { href: wikiUrl(c), target: '_blank', rel: 'noopener', textContent: 'Open in Wikipedia ↗' }), where)));
@@ -355,6 +369,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     $('badge').className = (check.ok ? 'badge' : 'badge bad') + ' pop';
     $('badge').textContent = check.ok ? '✓ Proof verified in your browser' : '✗ Proof rejected by your browser';
     $('facts').textContent = check.ok ? `${kb(p.bytes)} proof, checked in ${ms(check.ms)}` : check.why;
+    if (check.ok) sealResults(check, pr.public.top_k);
     const steps = el('div', { className: 'steps' }, ...[
       ['Embed', embedMs, 'in your browser'], ['Search', t.search_ms, 'server'],
       ['Prove', p.prove_ms, t.wait_ms > 50 ? `server, after ${ms(t.wait_ms)} in line` : 'server'], ['Verify', check.ms, 'in your browser'],
@@ -365,14 +380,6 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     const download = linkish(`Download the proof (${kb(p.bytes)})`, () => {
       const a = el('a', { href: URL.createObjectURL(new Blob([check.proof])), download: 'atlas-proof.bin' });
       a.click(); URL.revokeObjectURL(a.href);
-    });
-    // The same check on an answer the server did not give: the first two results swapped.
-    const forged = el('span', {});
-    const forge = linkish('Check a forged answer', () => {
-      const swapped = pr.public.top_k.slice(); [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
-      const t0 = performance.now(), ok = verifier.verify(check.query, swapped, check.proof);
-      forged.textContent = ok ? ' The swapped results were accepted, which should not happen.'
-        : ` With the first two results swapped, the same proof is rejected (${ms(performance.now() - t0)}).`;
     });
     $('details').replaceChildren(
       el('h3', { textContent: 'Timing' }), steps,
@@ -387,13 +394,143 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       el('p', { className: 'mono hash', textContent: verifier.commitment }),
       el('p', { textContent: `Corpus: ${m.corpus.articles.toLocaleString()} articles (${m.corpus.source}), revisions up to ${m.corpus.latest_revision.slice(0, 10)}. Merkle root over the passage texts:` }),
       el('p', { className: 'mono hash', textContent: m.chunk_tree.root }),
-      el('p', {}, download, ' · ', forge, forged),
+      el('p', {}, download),
       el('div', { className: 'note', textContent: 'Development build. Your browser verified which passage ids the search returns. The text shown for each id comes from the server and is not yet checked against the Merkle root.' + (info.srs === 'toy' ? ' The setup uses a development SRS with a known trapdoor, under which proofs can be forged.' : '') }),
     );
   }
 
+  // The seal. The proof names ten passages in order: they are listed in the proof panel, and a rail runs from the
+  // panel past each result. Moving a result to another rank makes a list the proof does not name; the verifier,
+  // run again on what is shown, says so.
+  let seal = null; // { query, proof, bytes, topK: as proved, ids: the proved passage ids }
+  const HINT = 'Drag a result by its tick to another rank, and your browser checks the proof again.';
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const cardsNow = () => [...$('results').querySelectorAll('.result')];
+  const cardOf = (id) => $('results').querySelector(`.result[data-id="${id}"]`);
+  const slotOf = (id) => $('slots').querySelector(`[data-id="${id}"]`);
+  // A result and its slot in the proof light up together.
+  function point(id, on) {
+    if (!seal) return;
+    slotOf(id)?.classList.toggle('hi', on);
+    cardOf(id)?.classList.toggle('hi', on);
+  }
+  function sealResults(check, topK) {
+    seal = { query: check.query, proof: check.proof, bytes: check.proof.length, topK, ids: topK.filter((x) => x).map((x) => x - 1) };
+    $('slots').replaceChildren(...seal.ids.map((id, i) => {
+      const li = el('li', {}, el('small', { textContent: i + 1 }), '#' + id);
+      li.dataset.id = id;
+      li.addEventListener('pointerenter', () => point(id, true));
+      li.addEventListener('pointerleave', () => point(id, false));
+      li.addEventListener('click', () => cardOf(id)?.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' }));
+      return li;
+    }));
+    $('named-hint').textContent = HINT;
+    $('named').hidden = false;
+    renumber();
+  }
+  // Ranks follow the order on screen; a result that is not where the proof puts it is marked, with its slot.
+  function renumber() {
+    cardsNow().forEach((card, i) => {
+      const off = !!seal && seal.ids[i] !== +card.dataset.id;
+      card.style.setProperty('--i', i);
+      card.querySelector('.num').textContent = i + 1;
+      card.classList.toggle('moved', off);
+      card.querySelector('.grip').setAttribute('aria-label', seal ? `Result ${i + 1}. Drag, or press the up and down arrow keys, to move it to another rank.` : `Result ${i + 1}`);
+      if (seal) $('slots').children[i]?.classList.toggle('off', off);
+    });
+  }
+  // Moves `card` before `ref` (to the end without one); the cards that change place slide there, except `held`.
+  function place(card, ref, held) {
+    const cards = cardsNow(), tops = new Map(cards.map((c) => [c, c.offsetTop]));
+    $('results').insertBefore(card, ref);
+    if (!calm) for (const c of cards) {
+      const d = tops.get(c) - c.offsetTop;
+      if (d && c !== held) c.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    }
+    renumber();
+  }
+  // The verifier again, on the passages in the order now shown.
+  async function recheck() {
+    const s = seal;
+    const claimed = s.topK.slice();
+    cardsNow().forEach((c, i) => { claimed[i] = +c.dataset.id + 1; });
+    $('badge').className = 'badge busy'; $('badge').textContent = 'Checking the proof again…'; $('facts').textContent = '';
+    await paint();
+    if (seal !== s) return;
+    const t0 = performance.now(), ok = verifier.verify(s.query, claimed, s.proof), took = ms(performance.now() - t0);
+    $('results').className = ok ? 'verified' : 'forged';
+    $('badge').className = (ok ? 'badge' : 'badge bad') + ' pop';
+    $('badge').textContent = ok ? '✓ Proof verified in your browser' : '✗ Proof rejected by your browser';
+    $('facts').textContent = ok ? `${kb(s.bytes)} proof, checked in ${took}` : `not the proved order, checked in ${took}`;
+    if (ok) $('named-hint').textContent = HINT;
+    else $('named-hint').replaceChildren(kid('The same proof does not cover this order. '), el('button', { type: 'button', className: 'linkish', textContent: 'Put the results back', onclick: restore }));
+  }
+  function restore() {
+    if (!seal) return;
+    const cards = cardsNow(), tops = new Map(cards.map((c) => [c, c.offsetTop]));
+    $('results').append(...seal.ids.map(cardOf));
+    if (!calm) for (const c of cards) {
+      const d = tops.get(c) - c.offsetTop;
+      if (d) c.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    }
+    renumber();
+    recheck();
+  }
+  // Dragging a result by its tick. It follows the pointer and trades places with a neighbour once its middle
+  // passes the neighbour's; near the top or bottom of the window the page scrolls along.
+  function drag(e, card) {
+    if (!seal || e.button) return;
+    e.preventDefault();
+    // Listening on the window: moving the card in the document drops any pointer capture its tick holds.
+    const before = cardsNow().indexOf(card), id = e.pointerId;
+    let y = e.clientY, raf = 0;
+    const hold = y + scrollY - card.offsetTop; // where on the card the pointer holds it
+    const follow = () => {
+      const top = y + scrollY - hold, mid = top + card.offsetHeight / 2;
+      for (;;) {
+        const prev = card.previousElementSibling, next = card.nextElementSibling;
+        if (prev && prev.matches('.result') && mid < prev.offsetTop + prev.offsetHeight / 2) place(card, prev, card);
+        else if (next && mid > next.offsetTop + next.offsetHeight / 2) place(card, next.nextElementSibling, card);
+        else break;
+      }
+      card.style.transform = `translateY(${top - card.offsetTop}px)`;
+    };
+    const tick = () => {
+      const edge = 70, v = y < edge ? y - edge : y > innerHeight - edge ? y - (innerHeight - edge) : 0;
+      if (v) { scrollBy(0, Math.max(-14, Math.min(14, v / 4))); follow(); }
+      raf = requestAnimationFrame(tick);
+    };
+    const move = (ev) => { if (ev.pointerId === id) { y = ev.clientY; follow(); } };
+    const drop = (ev) => {
+      if (ev.pointerId !== id) return;
+      cancelAnimationFrame(raf);
+      removeEventListener('pointermove', move); removeEventListener('pointerup', drop); removeEventListener('pointercancel', drop);
+      const from = card.style.transform;
+      card.style.transform = '';
+      const done = () => { card.classList.remove('dragging'); main.classList.remove('dragging-any'); };
+      if (calm) done(); else card.animate([{ transform: from }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.7,.2,1)' }).finished.then(done, done);
+      if (cardsNow().indexOf(card) !== before) recheck();
+    };
+    card.classList.add('dragging'); main.classList.add('dragging-any');
+    addEventListener('pointermove', move); addEventListener('pointerup', drop); addEventListener('pointercancel', drop);
+    raf = requestAnimationFrame(tick);
+  }
+  // The same move from the keyboard: the arrow keys shift the focused result by one rank.
+  let nudged = 0;
+  function shiftKey(e, card) {
+    if (!seal || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault();
+    const prev = card.previousElementSibling, next = card.nextElementSibling;
+    if (e.key === 'ArrowUp' && prev && prev.matches('.result')) place(card, prev);
+    else if (e.key === 'ArrowDown' && next) place(card, next.nextElementSibling);
+    else return;
+    card.querySelector('.grip').focus();
+    clearTimeout(nudged); nudged = setTimeout(recheck, 350);
+  }
+
   // The proof panel without a verdict yet, or with only `error` (no proof came).
   function proofPending(n) {
+    seal = null; $('named').hidden = true;
     $('proof').hidden = false; $('details').hidden = true; $('toggle').setAttribute('aria-expanded', 'false');
     $('badge').hidden = true; $('toggle').hidden = true; $('facts').textContent = '';
     $('hint').hidden = false; $('hint').textContent = `the server is proving these ${n} results`;
@@ -412,18 +549,25 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
   const skeleton = (n) => Array.from({ length: n }, () => el('div', { className: 'skel' }, el('i'), el('i'), el('i'), el('i')));
   const paint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 120)));
 
-  let current = 0;
+  // One search at a time, until its proof has come: every search takes a place in the server's line for the prover,
+  // so a second click must not take another. A different question asked meanwhile waits and runs next.
+  let current = 0, asked = '';
   async function run() {
     const text = $('q').value.trim();
     if (!text) return;
     start();
     if (ask) return nudge();
-    if (!ready()) { if (!busy) queued = true; return; }
+    if (!ready()) {
+      if (!busy) queued = true;
+      else if (text !== asked) { queued = true; status('Your next search starts when this proof is done.'); }
+      return;
+    }
+    asked = text;
     const me = ++current, stale = () => me !== current;
     examples(false);
     busy = true; $('status').dataset.idle = '0'; ready();
     status('');
-    proving.stop(); $('proof').hidden = true;
+    proving.stop(); $('proof').hidden = true; seal = null;
     $('results').className = ''; $('results').replaceChildren(...skeleton(3)); $('results').hidden = false;
     let r = null, step = 0; // 0: no results on screen yet, 1: results shown, 2: the proof has arrived
     try {
@@ -433,12 +577,12 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       const embedMs = performance.now() - t0;
       const res = await fetch(API + '/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q }) });
       r = await res.json();
-      if (!res.ok) throw new Error(r.error || res.statusText);
+      // 503 is the server saying it is busy, in a sentence of its own: shown as it is.
+      if (!res.ok) throw Object.assign(new Error(r.error || res.statusText), { plain: res.status === 503 });
       if (stale()) return;
       $('results').className = 'pending';
       $('results').replaceChildren(...r.results.map((c, i) => resultCard(c, i + 1)));
       step = 1;
-      busy = false; ready(); // a new search may start while this one is proved
       proofPending(r.results.length);
 
       // 2. The proof, once the prover gets to it.
@@ -467,7 +611,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     } catch (e) {
       if (stale()) return;
       console.error(e);
-      if (step === 0) { $('results').hidden = true; $('proof').hidden = true; status((r && r.results ? 'Could not show the results: ' : 'Search failed: ') + e.message, true); }
+      if (step === 0) { $('results').hidden = true; $('proof').hidden = true; status(e.plain ? e.message : (r && r.results ? 'Could not show the results: ' : 'Search failed: ') + e.message, true); }
       else if (step === 1) { proofFailed(e.message); markResults(false, 'No proof came for these results.'); }
       else { proofFailed(e.message, '✗ Proof not checked'); markResults(false, 'Your browser could not check the proof for these results.'); }
     } finally {

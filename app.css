@@ -95,6 +95,17 @@ form { display: flex; gap: 8px; }
 .steps div:last-child { border-right: 0; }
 .steps b { display: block; font: 600 17px var(--mono); }
 .steps small { color: var(--muted); font-size: 12.5px; }
+/* What the proof names: one slot per result, in the proved order. A slot lights up with its result. */
+.named { border-top: 1px solid var(--line); padding: 10px 16px 12px; }
+.named[hidden] { display: none; }
+.named-label { font: 600 12px var(--sans); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.slots { list-style: none; display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 0; padding: 0; }
+.slots li { font: 11px/1.5 var(--mono); padding: 2px 5px; border-radius: 6px; color: var(--accent); background: var(--accent-bg);
+            border: 1px solid transparent; cursor: pointer; animation: slidein .3s ease-out backwards; transition: border-color .15s, color .2s, background .2s; }
+.slots small { font: inherit; opacity: .6; margin-right: 5px; }
+.slots li.hi { border-color: var(--accent); }
+.slots li.off { color: var(--bad); background: transparent; border-color: var(--bad); border-style: dashed; }
+.named-hint { margin: 9px 0 0; font-size: 13px; color: var(--muted); }
 #details { border-top: 1px solid var(--line); padding: 14px 16px 16px; font-size: 14px; }
 #details[hidden] { display: none; }
 #details h3 { font: 600 12px var(--sans); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 0 4px; }
@@ -112,22 +123,47 @@ form { display: flex; gap: 8px; }
 .skel i:first-child { height: 18px; width: 45%; margin: 0; }
 .skel i:last-child { width: 70%; }
 .result.in { animation: slidein .3s ease-out backwards; }
-/* Each result is marked once the proof about it is verified. */
-.rank .tick { display: block; width: 17px; height: 17px; margin-top: 7px; }
+/* The rail: a line from the proof panel down the left edge, with each result's tick on it. It is dashed until
+   the proof is verified; then it fills from the panel down, and each tick is drawn as the line reaches it. */
+.result::before, .result::after { content: ''; position: absolute; left: 7.75px; top: 0; bottom: 0; width: 0; border-left: 1.5px dashed var(--line); }
+.result::after { border-left: 1.5px solid var(--accent); transform: scaleY(0); transform-origin: top; transition: transform .15s linear; }
+.result:first-of-type::before, .result:first-of-type::after { top: -22px; }
+.result:last-of-type::before, .result:last-of-type::after { bottom: auto; height: 31px; }
+.result:first-of-type:last-of-type::before, .result:first-of-type:last-of-type::after { height: 53px; }
+#results.verified .result::after { transform: scaleY(1); transition: transform 90ms linear calc(var(--i) * 90ms); }
+.grip { position: relative; z-index: 1; display: block; width: 28px; margin: 0; padding: 22px 11px 14px 0; background: none; border: 0; border-radius: 6px; cursor: default; touch-action: none; }
+.grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#results.verified .grip, #results.forged .grip { cursor: grab; }
+.tick { display: block; width: 17px; height: 17px; transition: transform .15s; }
 .tick svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.tick circle { fill: transparent; stroke: var(--line); stroke-width: 1.4; stroke-dasharray: 2.2 2; transition: fill .25s, stroke .25s; }
-.tick path { fill: none; stroke: var(--bg); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset .3s ease-out; }
+.tick circle { fill: var(--bg); stroke: var(--line); stroke-width: 1.4; stroke-dasharray: 2.2 2; transition: fill .25s, stroke .25s; }
+.tick path { fill: none; stroke: var(--bg); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tick .yes { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset .3s ease-out; }
+.tick .no { stroke: var(--bad); stroke-width: 1.6; opacity: 0; transition: opacity .2s; }
 #results.pending .tick circle { animation: breathe 1.6s ease-in-out infinite; animation-delay: calc(var(--i) * 90ms); }
 @keyframes breathe { 50% { stroke: var(--accent); } }
-#results.verified .tick circle { fill: var(--accent); stroke: var(--accent); stroke-dasharray: none; transition-delay: calc(var(--i) * 45ms); }
-#results.verified .tick path { stroke-dashoffset: 0; transition-delay: calc(var(--i) * 45ms + 120ms); }
+#results.verified .tick circle { fill: var(--accent); stroke: var(--accent); stroke-dasharray: none; transition-delay: calc(var(--i) * 90ms + 30ms); }
+#results.verified .tick .yes { stroke-dashoffset: 0; transition-delay: calc(var(--i) * 90ms + 120ms); }
+#results.verified .grip:hover .tick, .result.hi .tick { transform: scale(1.25); }
+.result.hi .pid { color: var(--accent); }
+/* A result moved off its proved rank: the rail empties, and the results out of place are crossed. */
+#results.forged .tick circle { stroke: var(--muted); stroke-dasharray: none; }
+#results.forged .moved::before { border-left-color: var(--bad); }
+#results.forged .moved .tick circle { stroke: var(--bad); }
+#results.forged .moved .tick .no { opacity: 1; }
+.result.dragging { z-index: 3; background: var(--bg); border-radius: 4px; box-shadow: 0 0 0 10px var(--bg), 0 0 0 11px var(--line), 0 12px 32px 10px rgba(0, 0, 0, .18); }
+.result.dragging::before, .result.dragging::after { opacity: 0; }
+.result.dragging .grip { cursor: grabbing; }
+.dragging-any { user-select: none; -webkit-user-select: none; cursor: grabbing; }
 #results.rejected .result { opacity: .4; }
 #results.rejected .tick circle { stroke: var(--bad); stroke-dasharray: none; }
 .rejected-note { color: var(--bad); font-size: 14px; padding: 4px 0 10px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-.result { padding: 18px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 28px 1fr; }
-.result:first-child { border-top: 0; }
-.rank { font: 600 14px var(--mono); color: var(--muted); padding-top: 5px; }
+.result { position: relative; display: grid; grid-template-columns: 28px 1fr; }
+.result > .body { min-width: 0; padding: 18px 0; border-top: 1px solid var(--line); }
+.result:first-of-type > .body { border-top: 0; }
+.num { font: 600 14px var(--mono); color: var(--muted); }
+.pid { transition: color .15s; }
 .head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .head a.title { font: 600 20px/1.25 var(--serif); color: var(--ink); text-decoration: none; }
 .head a.title:hover { text-decoration: underline; }

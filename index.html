@@ -36,7 +36,7 @@
 <article id="how" hidden></article>
 <script type="module">
 // The ?v= on the two scripts: browsers and the CDN keep them for hours, so change it when either script changes.
-import { mount } from './app.js?v=2';
+import { mount } from './app.js?v=3';
 const $ = (id) => document.getElementById(id);
 const app = mount($('app'), { dtype: new URLSearchParams(location.search).get('dtype') || 'fp16' });
 
@@ -49,7 +49,7 @@ function route() {
   $('tab-search').toggleAttribute('aria-current', !how); $('tab-how').toggleAttribute('aria-current', how);
   if (how) $('tab-how').setAttribute('aria-current', 'page'); else $('tab-search').setAttribute('aria-current', 'page');
   document.title = how ? 'How Atlas works: verifiable HNSW search' : 'Atlas: verifiable search over Wikipedia';
-  if (how && !howLoaded) howLoaded = import('./how.js?v=2').then((m) => m.init($('how'), app.info)).catch((e) => { $('how').textContent = 'Could not load the explainer: ' + e.message; });
+  if (how && !howLoaded) howLoaded = import('./how.js?v=3').then((m) => m.init($('how'), app.info)).catch((e) => { $('how').textContent = 'Could not load the explainer: ' + e.message; });
   window.scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
