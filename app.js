@@ -367,7 +367,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     $('hint').hidden = true;
     $('badge').hidden = false; $('toggle').hidden = false;
     $('badge').className = (check.ok ? 'badge' : 'badge bad') + ' pop';
-    $('badge').textContent = check.ok ? '✓ Proof verified in your browser' : '✗ Proof rejected by your browser';
+    $('badge').textContent = check.ok ? '✓ Proof verified' : '✗ Proof rejected by your browser';
     $('facts').textContent = check.ok ? `${kb(p.bytes)} proof, checked in ${ms(check.ms)}` : check.why;
     if (check.ok) sealResults(check, pr.public.top_k);
     const steps = el('div', { className: 'steps' }, ...[
@@ -460,7 +460,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     const t0 = performance.now(), ok = verifier.verify(s.query, claimed, s.proof), took = ms(performance.now() - t0);
     $('results').className = ok ? 'verified' : 'forged';
     $('badge').className = (ok ? 'badge' : 'badge bad') + ' pop';
-    $('badge').textContent = ok ? '✓ Proof verified in your browser' : '✗ Proof rejected by your browser';
+    $('badge').textContent = ok ? '✓ Proof verified' : '✗ Proof rejected by your browser';
     $('facts').textContent = ok ? `${kb(s.bytes)} proof, checked in ${took}` : `not the proved order, checked in ${took}`;
     if (ok) $('named-hint').textContent = HINT;
     else $('named-hint').replaceChildren(kid('The same proof does not cover this order. '), el('button', { type: 'button', className: 'linkish', textContent: 'Put the results back', onclick: restore }));

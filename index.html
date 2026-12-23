@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Atlas: verifiable search over Wikipedia</title>
-<link rel="stylesheet" href="app.css?v=3">
-<link rel="stylesheet" href="how.css?v=3">
+<link rel="stylesheet" href="app.css?v=4">
+<link rel="stylesheet" href="how.css?v=4">
 <style>
   body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); }
   main { max-width: 780px; margin: 0 auto; padding: 36px 20px 80px; }
@@ -37,7 +37,7 @@
 <script type="module">
 // The ?v= on the scripts here and the stylesheets above: browsers and the CDN keep those files for hours, so change
 // it (here and in embed.js) when any of them changes.
-import { mount } from './app.js?v=3';
+import { mount } from './app.js?v=4';
 const $ = (id) => document.getElementById(id);
 const app = mount($('app'), { dtype: new URLSearchParams(location.search).get('dtype') || 'fp16' });
 
@@ -50,7 +50,7 @@ function route() {
   $('tab-search').toggleAttribute('aria-current', !how); $('tab-how').toggleAttribute('aria-current', how);
   if (how) $('tab-how').setAttribute('aria-current', 'page'); else $('tab-search').setAttribute('aria-current', 'page');
   document.title = how ? 'How Atlas works: verifiable HNSW search' : 'Atlas: verifiable search over Wikipedia';
-  if (how && !howLoaded) howLoaded = import('./how.js?v=3').then((m) => m.init($('how'), app.info)).catch((e) => { $('how').textContent = 'Could not load the explainer: ' + e.message; });
+  if (how && !howLoaded) howLoaded = import('./how.js?v=4').then((m) => m.init($('how'), app.info)).catch((e) => { $('how').textContent = 'Could not load the explainer: ' + e.message; });
   window.scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
