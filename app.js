@@ -39,9 +39,12 @@ const TEMPLATE = `
 <footer id="footer"></footer>
 `;
 
+// Text goes in as a text node, never as a bare string: append() takes strings, but scripts that browser
+// extensions put around it may expect every argument to be a Node, and throw.
+const kid = (k) => (k instanceof Node ? k : document.createTextNode(k));
 const el = (tag, props = {}, ...kids) => {
   const e = Object.assign(document.createElement(tag), props);
-  for (const k of kids) e.append(k);
+  for (const k of kids) e.append(kid(k));
   return e;
 };
 const EXAMPLES = [
@@ -110,13 +113,13 @@ function render(parts, main) {
     if (h) node.textContent = h[1];
     else {
       const cuts = [0, from - start, to - start, line.length].map((x) => Math.min(line.length, Math.max(0, x)));
-      if (first && parts[0].index > 0) node.append('… ');
+      if (first && parts[0].index > 0) node.append(kid('… '));
       for (let i = 0; i < 3; i++) if (cuts[i + 1] > cuts[i]) node.append(el('span', { className: i === 1 ? '' : 'ctx', textContent: line.slice(cuts[i], cuts[i + 1]) }));
     }
     first = false;
-    frag.append(node, ' ');
+    frag.append(node, kid(' '));
   }
-  if (last.index + 1 < last.of && frag.lastElementChild) frag.lastElementChild.append(' …');
+  if (last.index + 1 < last.of && frag.lastElementChild) frag.lastElementChild.append(kid(' …'));
   return frag;
 }
 
@@ -396,10 +399,10 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     $('hint').hidden = false; $('hint').textContent = `the server is proving these ${n} results`;
     proving.start();
   }
-  function proofFailed(error) {
+  function proofFailed(error, label = '✗ No proof') {
     proving.stop();
     $('hint').hidden = true;
-    $('badge').hidden = false; $('badge').className = 'badge bad pop'; $('badge').textContent = '✗ No proof';
+    $('badge').hidden = false; $('badge').className = 'badge bad pop'; $('badge').textContent = label;
     $('facts').textContent = error;
   }
   function markResults(ok, why) {
@@ -422,7 +425,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     status('');
     proving.stop(); $('proof').hidden = true;
     $('results').className = ''; $('results').replaceChildren(...skeleton(3)); $('results').hidden = false;
-    let r = null;
+    let r = null, step = 0; // 0: no results on screen yet, 1: results shown, 2: the proof has arrived
     try {
       // 1. Results: embed here, search there. They are shown at once, marked as not yet proved.
       const t0 = performance.now();
@@ -434,6 +437,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       if (stale()) return;
       $('results').className = 'pending';
       $('results').replaceChildren(...r.results.map((c, i) => resultCard(c, i + 1)));
+      step = 1;
       busy = false; ready(); // a new search may start while this one is proved
       proofPending(r.results.length);
 
@@ -442,6 +446,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       const pr = await pres.json();
       if (stale()) return;
       if (!pres.ok) throw new Error(pr.error || pres.statusText);
+      step = 2;
       proving.finish('Verifying in your browser…');
       await paint();
       if (stale()) return;
@@ -461,8 +466,10 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       window.lastSearch = { query: text, response: r, proof: pr, embedMs, check };
     } catch (e) {
       if (stale()) return;
-      if (!r || !r.results) { $('results').hidden = true; $('proof').hidden = true; status('Search failed: ' + e.message, true); }
-      else { proofFailed(e.message); markResults(false, 'No proof came for these results.'); }
+      console.error(e);
+      if (step === 0) { $('results').hidden = true; $('proof').hidden = true; status((r && r.results ? 'Could not show the results: ' : 'Search failed: ') + e.message, true); }
+      else if (step === 1) { proofFailed(e.message); markResults(false, 'No proof came for these results.'); }
+      else { proofFailed(e.message, '✗ Proof not checked'); markResults(false, 'Your browser could not check the proof for these results.'); }
     } finally {
       if (!stale()) { busy = false; ready(); }
     }

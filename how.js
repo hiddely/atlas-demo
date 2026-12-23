@@ -2,15 +2,18 @@
 // The graph is built here from a seed; the searches below are the ones scripts/proven_search.py implements.
 
 const NS = 'http://www.w3.org/2000/svg';
+// Text goes in as a text node, never as a bare string: scripts that browser extensions put around append()
+// may expect every argument to be a Node, and throw.
+const kid = (k) => (k instanceof Node ? k : document.createTextNode(k));
 const svg = (tag, attrs = {}, ...kids) => {
   const e = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-  e.append(...kids);
+  e.append(...kids.map(kid));
   return e;
 };
 const h = (tag, props = {}, ...kids) => {
   const e = Object.assign(document.createElement(tag), props);
-  e.append(...kids);
+  e.append(...kids.map(kid));
   return e;
 };
 const html = (tag, className, markup) => { const e = h(tag, { className }); e.innerHTML = markup; return e; };
