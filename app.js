@@ -102,12 +102,40 @@ const wikiUrl = (c) => {
   return `https://en.wikipedia.org/w/index.php?title=${title}&oldid=${c.revid}#${anchor}` + (text ? `:~:${text}` : '');
 };
 
+// The sentences of a passage that can stand on their own, as [start, end) offsets into its text. Passages are cut
+// at token boundaries: a sentence cut off there is left out, as are headings and scraps, unless nothing else is left.
+const ABBREVIATED = /(?:^|[\s(["“])(?:\p{Lu}|\p{L}(?:\.\p{L})+|Dr|Mrs?|Ms|St|Prof|Gen|Col|Lt|Capt|Rev|Jr|Sr|vs|cf|ca|c|r|b|d|fl|No|vol|pp?|al)\.$/u;
+export function sentences(c) {
+  const whole = [], rest = [];
+  let at = 0;
+  for (const line of c.text.split('\n')) {
+    const from = at; at += line.length + 1;
+    if (!line.trim() || /^==.*==\s*$/.test(line.trim())) continue;
+    const cuts = [0];
+    for (const m of line.matchAll(/[.!?]["'”’)\]]*\s+(?=["'“‘(\[]?[\p{Lu}\p{N}])/gu)) {
+      if (!ABBREVIATED.test(line.slice(Math.max(0, m.index - 12), m.index + 1))) cuts.push(m.index + m[0].length);
+    }
+    cuts.push(line.length);
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      const raw = line.slice(cuts[i], cuts[i + 1]), text = raw.trim();
+      if (!text) continue;
+      const start = from + cuts[i] + raw.indexOf(text), end = start + text.length;
+      const cutOff = (from === 0 && i === 0 && c.index > 0 && !/^["'“‘(\[]?\p{Lu}/u.test(text)) || !/[.!?:]["'”’)\]]*$/.test(text);
+      (cutOff || text.split(/\s+/).length < 5 ? rest : whole).push([start, end]);
+    }
+  }
+  return whole.length ? whole : rest;
+}
+
 // Consecutive passages of one article as paragraphs and headings. Passages are cut at token boundaries, so
 // they are joined before splitting into lines; text outside the retrieved passage is marked as context.
-function render(parts, main) {
+// `hit`, offsets into the retrieved passage, marks its best sentence [start, end) and the point `view` where the
+// folded card starts: what comes before that is in .before, which only an open card shows.
+function render(parts, main, hit = null) {
   const frag = document.createDocumentFragment();
   const full = parts.map((c) => c.text).join('');
   const from = parts.slice(0, parts.indexOf(main)).reduce((n, c) => n + c.text.length, 0), to = from + main.text.length;
+  const [s, e, view] = hit ? [from + hit.start, from + hit.end, hit.view ? from + hit.view : 0] : [-1, -1, 0];
   const last = parts[parts.length - 1];
   let at = 0, first = true;
   for (const line of full.split('\n')) {
@@ -115,11 +143,18 @@ function render(parts, main) {
     if (!line.trim()) continue;
     const h = line.trim().match(/^==+\s*(.*?)\s*==+$/);
     const node = el(h ? 'h4' : 'p');
+    if (start + line.length <= view) node.className = 'before';
     if (h) node.textContent = h[1];
     else {
-      const cuts = [0, from - start, to - start, line.length].map((x) => Math.min(line.length, Math.max(0, x)));
-      if (first && parts[0].index > 0) node.append(kid('… '));
-      for (let i = 0; i < 3; i++) if (cuts[i + 1] > cuts[i]) node.append(el('span', { className: i === 1 ? '' : 'ctx', textContent: line.slice(cuts[i], cuts[i + 1]) }));
+      if (first && parts[0].index > 0) node.append(el('span', { className: view ? 'before' : '', textContent: '… ' }));
+      const cuts = [0, ...[from, to, s, e, view].map((x) => x - start).filter((x) => x > 0 && x < line.length), line.length].sort((a, b) => a - b);
+      for (let i = 0; i + 1 < cuts.length; i++) {
+        const a = start + cuts[i];
+        if (cuts[i + 1] === cuts[i]) continue;
+        if (view && a === view) node.append(el('span', { className: 'cut', textContent: '… ' }));
+        const cls = [a < from || a >= to ? 'ctx' : '', a < view ? 'before' : ''].filter(Boolean).join(' ');
+        node.append(el(a >= s && a < e ? 'mark' : 'span', { className: cls, textContent: line.slice(cuts[i], cuts[i + 1]) }));
+      }
     }
     first = false;
     frag.append(node, kid(' '));
@@ -137,7 +172,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
   const at = (path) => new URL(path, base).href;
   const status = (s, bad = false) => { $('status').textContent = s; $('status').className = bad ? 'bad' : ''; };
 
-  let embed = null, info = null, busy = false, verifier = null, manifest = null, API = '';
+  let encode = null, embed = null, info = null, busy = false, verifier = null, manifest = null, API = '';
   let started = false, queued = false;
   // On a phone or a metered connection the model waits for the reader's go-ahead (`ask`), not just a first move.
   let ask = false, modelStarted = false;
@@ -263,13 +298,21 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       },
     });
     $('bar').hidden = true;
+    // One text at a time: the model's session cannot be entered twice, and sentences may still be in line when the
+    // next question comes.
+    let line = Promise.resolve();
+    encode = (text) => {
+      const out = line.then(() => extractor(text, { pooling: params.model.pooling, normalize: params.model.normalize })).then((o) => Float32Array.from(o.data));
+      line = out.catch(() => {});
+      return out;
+    };
+    // The question's vector as the model gives it (`e`), to compare sentences with, and as the index holds it (`q`).
     // Centre, project, normalise, then the corpus's affine map onto bytes: the pipeline's quantisation.
     embed = async (text) => {
-      const out = await extractor(params.model.query_prefix + text, { pooling: params.model.pooling, normalize: params.model.normalize });
-      const e = out.data, p = new Float64Array(d);
+      const e = await encode(params.model.query_prefix + text), p = new Float64Array(d);
       for (let i = 0; i < D; i++) { const x = e[i] - mean[i]; if (x !== 0) for (let j = 0; j < d; j++) p[j] += x * W[i * d + j]; }
       let s = 0; for (const x of p) s += x * x; s = Math.sqrt(s) || 1;
-      return Array.from(p, (x) => Math.min(255, Math.max(0, Math.round((x / s - lo) * 255 / (hi - lo)))));
+      return { e, q: Array.from(p, (x) => Math.min(255, Math.max(0, Math.round((x / s - lo) * 255 / (hi - lo))))) };
     };
     ready();
   }
@@ -312,6 +355,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
 
   function resultCard(c, rank) {
     const parts = [c]; // the passages shown, in article order
+    let hit = null; // the sentence to point at, once found
     const text = el('div', { className: 'text' }, render(parts, c));
     const card = el('article', { className: 'result' });
     const where = el('span', { className: 'where' });
@@ -330,12 +374,33 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       const add = dir < 0 ? ctx.prev : ctx.next;
       if (!add) return;
       if (dir < 0) parts.unshift(add); else parts.push(add);
-      text.replaceChildren(render(parts, c));
+      text.replaceChildren(render(parts, c, hit));
       refresh();
     };
     earlier.onclick = () => extend(-1);
     later.onclick = () => extend(1);
     refresh();
+    // Marks the best of the passage's sentences, `all[best]`. The folded card starts at the passage's start, at the
+    // sentence before or at the sentence itself: the first of these that leaves the sentence in full view.
+    card.mark = (all, best) => {
+      const open = card.classList.contains('open'), start = all[best][0];
+      card.classList.remove('open'); // measured folded, before the next paint
+      const height = text.offsetHeight;
+      const show = (view) => {
+        hit = { start, end: all[best][1], view };
+        text.replaceChildren(render(parts, c, hit));
+        const m = text.querySelector('mark').getBoundingClientRect();
+        return m.height > 0 && m.bottom <= text.getBoundingClientRect().bottom + 1;
+      };
+      let view = [0, best ? all[best - 1][0] : start].find(show);
+      if (view === undefined) show(view = start);
+      // Near the passage's end too little text may follow to fill the card: start further back.
+      for (let i = best - 1; i >= 0 && text.offsetHeight < height; i--) {
+        if (!show(all[i][0])) { show(view); break; }
+        view = all[i][0];
+      }
+      card.classList.toggle('open', open);
+    };
     card.style.setProperty('--i', rank - 1);
     card.classList.add('in');
     card.style.animationDelay = (rank - 1) * 35 + 'ms';
@@ -359,6 +424,26 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
         el('div', { className: 'actions' }, more, earlier, later,
           el('a', { href: wikiUrl(c), target: '_blank', rel: 'noopener', textContent: 'Open in Wikipedia ↗' }), where)));
     return card;
+  }
+
+  // Points each result at its best sentence for the question: the one whose vector is closest to the question's, by
+  // the model the page already has. One sentence at a time, best result first, letting the page draw in between.
+  async function highlight(e, results, stale) {
+    const cards = new Map(cardsNow().map((card) => [+card.dataset.id, card]));
+    for (const c of results) {
+      const all = sentences(c);
+      let best = -1, top = -Infinity;
+      for (let i = 0; i < all.length; i++) {
+        await new Promise((r) => setTimeout(r));
+        if (stale()) return;
+        const v = await encode(c.text.slice(...all[i]));
+        const score = v.reduce((sum, x, j) => sum + x * e[j], 0);
+        if (score > top) { top = score; best = i; }
+      }
+      while (main.classList.contains('dragging-any')) await new Promise((r) => setTimeout(r, 200)); // a card keeps its height while one is held
+      if (stale()) return;
+      if (best >= 0) cards.get(c.chunk_id).mark(all, best);
+    }
   }
 
   function showProof(r, pr, embedMs, check) {
@@ -395,7 +480,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       el('p', { textContent: `Corpus: ${m.corpus.articles.toLocaleString()} articles (${m.corpus.source}), revisions up to ${m.corpus.latest_revision.slice(0, 10)}. Merkle root over the passage texts:` }),
       el('p', { className: 'mono hash', textContent: m.chunk_tree.root }),
       el('p', {}, download),
-      el('div', { className: 'note', textContent: 'Development build. Your browser verified which passage ids the search returns. The text shown for each id comes from the server and is not yet checked against the Merkle root.' + (info.srs === 'toy' ? ' The setup uses a development SRS with a known trapdoor, under which proofs can be forged.' : '') }),
+      el('div', { className: 'note', textContent: 'Development build. Your browser verified which passage ids the search returns. The text shown for each id comes from the server and is not yet checked against the Merkle root. The highlighted sentences are your browser\'s pick, not part of the proof.' + (info.srs === 'toy' ? ' The setup uses a development SRS with a known trapdoor, under which proofs can be forged.' : '') }),
     );
   }
 
@@ -573,7 +658,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     try {
       // 1. Results: embed here, search there. They are shown at once, marked as not yet proved.
       const t0 = performance.now();
-      const q = await embed(text);
+      const { e, q } = await embed(text);
       const embedMs = performance.now() - t0;
       const res = await fetch(API + '/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q }) });
       r = await res.json();
@@ -584,6 +669,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       $('results').replaceChildren(...r.results.map((c, i) => resultCard(c, i + 1)));
       step = 1;
       proofPending(r.results.length);
+      highlight(e, r.results, stale).catch((err) => console.warn('[highlight]', err)); // the results stand without it
 
       // 2. The proof, once the prover gets to it.
       const pres = await fetch(API + '/api/proof/' + r.proof_id);

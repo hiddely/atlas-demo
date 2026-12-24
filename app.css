@@ -6,13 +6,13 @@
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --clay: #d97757; --skel: #ece9e1;
+  --clay: #d97757; --skel: #ece9e1; --mark: #fbecb0;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #151514; --panel: #1d1d1b; --ink: #ecebe6; --muted: #9c9a92; --line: #33322e;
     --accent: #6cc394; --accent-bg: #1b2b22; --warn: #e0b45a; --warn-bg: #2c2516; --bad: #f08a80; --link: #8db9ee;
-    --clay: #e08a6c; --skel: #2a2926;
+    --clay: #e08a6c; --skel: #2a2926; --mark: #544516;
   }
 }
 * { box-sizing: border-box; }
@@ -176,12 +176,18 @@ form { display: flex; gap: 8px; }
 .result:not(.open) .text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .result:not(.open) .text p, .result:not(.open) .text h4 { display: inline; font: inherit; text-transform: none; letter-spacing: 0; color: inherit; }
 .result:not(.open) .more-ctx { display: none; }
+/* The sentence closest to the question. A folded card starts at or shortly before it. */
+.text mark { color: inherit; background: var(--mark); border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; animation: marked .5s ease-out; }
+@keyframes marked { from { background: transparent; } }
+.result:not(.open) .text .before, .result.open .cut { display: none; }
 .actions { display: flex; gap: 16px; align-items: center; margin-top: 8px; font-size: 13.5px; color: var(--muted); flex-wrap: wrap; }
 .actions button { background: none; border: 0; padding: 0; color: var(--link); font-size: 13.5px; }
 .actions button:disabled { color: var(--muted); cursor: default; }
 .actions .where { margin-left: auto; }
 footer { margin-top: 44px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 footer p { margin: 0 0 6px; }
+/* Narrow lines: two more of them, so that most highlighted sentences fit. */
+@media (max-width: 560px) { .result:not(.open) .text { -webkit-line-clamp: 5; } }
 @media (max-width: 560px) { .steps { grid-template-columns: repeat(2, 1fr); } .steps div:nth-child(2) { border-right: 0; } .steps div:nth-child(-n+2) { border-bottom: 1px solid var(--line); } }
 
 /* Inside another page: a framed card in the widget's own type, whatever the page around it uses. */
