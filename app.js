@@ -2,8 +2,14 @@
 // page; embed.js mounts it inside other pages. Everything it fetches besides the service's API (the verifier, its
 // key, the embedding parameters, config.json) is resolved against this module's own address, so a page on another
 // origin gets them from where the demo is hosted.
+import { parseAnswer, findQuote } from './quotes.js?v=6';
+
 const TICK = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path class="yes" d="M4.9 8.2l2.1 2.1 4.1-4.4" pathLength="1"/><path class="no" d="M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6"/></svg>';
 const TEMPLATE = `
+<div class="ex">
+  <button id="ex-toggle" class="ex-toggle" type="button" aria-expanded="true" aria-controls="ex-body">Example questions</button>
+  <div class="ex-wrap" id="ex-body"><div><div class="examples" id="examples"></div></div></div>
+</div>
 <form id="form">
   <input id="q" type="search" placeholder="Ask something…" autocomplete="off">
   <button id="go" disabled>Search</button>
@@ -14,11 +20,12 @@ const TEMPLATE = `
 </div>
 <div class="under"><div id="status"></div></div>
 <div class="bar" id="bar" hidden><i></i></div>
-<div class="ex">
-  <button id="ex-toggle" class="ex-toggle" type="button" aria-expanded="true" aria-controls="ex-body">Example questions</button>
-  <div class="ex-wrap" id="ex-body"><div><div class="examples" id="examples"></div></div></div>
-</div>
-<div id="commit" hidden><span>Index commitment</span><code id="commit-hash"></code><span id="commit-note"></span></div>
+
+<section id="answer" hidden>
+  <div class="named-label" id="answer-label">Written answer</div>
+  <p id="answer-text"></p>
+  <p id="answer-note"></p>
+</section>
 
 <section id="proof" hidden>
   <div class="verdict">
@@ -40,7 +47,9 @@ const TEMPLATE = `
 </section>
 
 <section id="results" hidden></section>
+<p id="answer-by" hidden></p>
 
+<div class="clip" id="clip" hidden></div>
 <footer id="footer"></footer>
 `;
 
@@ -130,7 +139,8 @@ export function sentences(c) {
 // Consecutive passages of one article as paragraphs and headings. Passages are cut at token boundaries, so
 // they are joined before splitting into lines; text outside the retrieved passage is marked as context.
 // `hit`, offsets into the retrieved passage, marks its best sentence [start, end) and the point `view` where the
-// folded card starts: what comes before that is in .before, which only an open card shows.
+// folded card starts: what comes before that is in .before, which only an open card shows. `hit.quote`: it is a quote
+// of the written answer instead.
 function render(parts, main, hit = null) {
   const frag = document.createDocumentFragment();
   const full = parts.map((c) => c.text).join('');
@@ -152,8 +162,9 @@ function render(parts, main, hit = null) {
         const a = start + cuts[i];
         if (cuts[i + 1] === cuts[i]) continue;
         if (view && a === view) node.append(el('span', { className: 'cut', textContent: '… ' }));
-        const cls = [a < from || a >= to ? 'ctx' : '', a < view ? 'before' : ''].filter(Boolean).join(' ');
-        node.append(el(a >= s && a < e ? 'mark' : 'span', { className: cls, textContent: line.slice(cuts[i], cuts[i + 1]) }));
+        const marked = a >= s && a < e;
+        const cls = [a < from || a >= to ? 'ctx' : '', a < view ? 'before' : '', marked && hit.quote ? 'quoted' : ''].filter(Boolean).join(' ');
+        node.append(el(marked ? 'mark' : 'span', { className: cls, textContent: line.slice(cuts[i], cuts[i + 1]) }));
       }
     }
     first = false;
@@ -163,11 +174,25 @@ function render(parts, main, hit = null) {
   return frag;
 }
 
+// What a clipping shows of a passage: [start, end) marked, with the text around it, on whole words.
+function excerpt(c, [start, end]) {
+  const t = c.text, word = (i, step) => { while (i > 0 && i < t.length && !/\s/.test(t[i])) i += step; return i; };
+  const before = sentences(c).map(([s]) => s).filter((s) => s < start && start - s <= 260);
+  const from = start <= 260 ? 0 : before.length ? before[Math.max(0, before.length - 2)] : word(start - 160, 1);
+  const to = t.length - end <= 260 ? t.length : word(end + 220, -1);
+  const flat = (a, b) => t.slice(a, b).replace(/^==.*==\s*$/gm, '').replace(/\s+/g, ' ');
+  const kids = [(from || c.index ? '… ' : '') + flat(from, start).trimStart()];
+  if (end > start) kids.push(el('mark', { textContent: flat(start, end) }));
+  kids.push(flat(end, to).trimEnd() + (to < t.length || c.index + 1 < c.of ? ' …' : ''));
+  return el('p', { className: 'clip-text' }, ...kids);
+}
+
 // Fills `host` with the widget and starts it. `lazy` waits for the reader's first move before downloading the
 // verifier and the embedding model, for pages where the widget is not the main thing; `home` adds a link to the
 // standalone page; `dtype` picks the embedding model's weights (q8, fp16 or fp32).
 export function mount(host, { base = new URL('.', import.meta.url), lazy = false, home = '', dtype = 'fp16' } = {}) {
   host.innerHTML = TEMPLATE;
+  host.classList.add('atlas');
   const $ = (id) => host.querySelector('#' + id);
   const at = (path) => new URL(path, base).href;
   const status = (s, bad = false) => { $('status').textContent = s; $('status').className = bad ? 'bad' : ''; };
@@ -181,7 +206,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     $('examples').append(el('button', { className: 'chip', type: 'button', textContent: q, onclick: () => { $('q').value = q; run(); } }));
   }
   const main = host;
-  // The examples fold away once a search starts, so the answer sits right under the box; the toggle opens them again.
+  // The examples fold away once a search starts, so the box moves up and leaves room for the answer; the toggle opens them again.
   const examples = (open) => {
     main.classList.toggle('collapsed', !open);
     $('ex-toggle').setAttribute('aria-expanded', String(open));
@@ -347,9 +372,6 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
         return ok;
       },
     };
-    $('commit-hash').textContent = commitment;
-    $('commit-note').textContent = `SHA-256 of the ${kb(vk.length)} verifier key your browser checks proofs against`;
-    $('commit').hidden = false;
     ready();
   }
 
@@ -358,6 +380,10 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     let hit = null; // the sentence to point at, once found
     const text = el('div', { className: 'text' }, render(parts, c));
     const card = el('article', { className: 'result' });
+    // With a written answer above, the results are a list of one-line rows that open in place.
+    const compact = !!info.answers;
+    const title = compact ? el('button', { type: 'button', className: 'title', textContent: c.title })
+      : el('a', { className: 'title', href: wikiUrl(c), target: '_blank', rel: 'noopener', textContent: c.title });
     const where = el('span', { className: 'where' });
     const more = el('button', { type: 'button', textContent: 'Show full passage' });
     const earlier = el('button', { type: 'button', className: 'more-ctx', textContent: '↑ Earlier text' });
@@ -367,7 +393,19 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       earlier.disabled = lo.index === 0; later.disabled = hi.index + 1 === hi.of;
       where.textContent = parts.length === 1 ? `passage ${c.index + 1} of ${c.of}` : `passages ${lo.index + 1}–${hi.index + 1} of ${c.of}`;
     };
-    more.onclick = () => { more.textContent = card.classList.toggle('open') ? 'Collapse' : 'Show full passage'; };
+    card.open = (on) => {
+      card.classList.toggle('open', on);
+      more.textContent = on ? 'Collapse' : 'Show full passage';
+      if (compact) title.setAttribute('aria-expanded', String(on));
+    };
+    more.onclick = () => card.open(!card.classList.contains('open'));
+    if (compact) {
+      card.open(false);
+      clip.attach(title, () => [c, rank, card.marked()], more.onclick, { tap: false });
+      text.addEventListener('click', () => { if (!card.classList.contains('open')) card.open(true); });
+    }
+    card.passage = c;
+    card.marked = () => (hit ? [hit.start, hit.end] : [0, 0]);
     const extend = async (dir) => {
       const edge = dir < 0 ? parts[0] : parts[parts.length - 1];
       const ctx = await (await fetch(API + '/api/context/' + edge.chunk_id)).json();
@@ -380,19 +418,21 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     earlier.onclick = () => extend(-1);
     later.onclick = () => extend(1);
     refresh();
-    // Marks the best of the passage's sentences, `all[best]`. The folded card starts at the passage's start, at the
-    // sentence before or at the sentence itself: the first of these that leaves the sentence in full view.
-    card.mark = (all, best) => {
-      const open = card.classList.contains('open'), start = all[best][0];
+    // Marks the best of the passage's sentences, `all[best]`, or `quote`, [start, end) in that sentence, which then
+    // stays. The folded card starts at the passage's start, at the sentence before, at the sentence itself or at the
+    // quote: the first of these that leaves what is marked in full view.
+    card.mark = (all, best, quote = null) => {
+      if (hit && hit.quote && !quote) return;
+      const open = card.classList.contains('open'), [start, end] = quote || all[best];
       card.classList.remove('open'); // measured folded, before the next paint
       const height = text.offsetHeight;
       const show = (view) => {
-        hit = { start, end: all[best][1], view };
+        hit = { start, end, view, quote: !!quote };
         text.replaceChildren(render(parts, c, hit));
-        const m = text.querySelector('mark').getBoundingClientRect();
+        const m = [...text.querySelectorAll('mark')].pop().getBoundingClientRect();
         return m.height > 0 && m.bottom <= text.getBoundingClientRect().bottom + 1;
       };
-      let view = [0, best ? all[best - 1][0] : start].find(show);
+      let view = [0, best ? all[best - 1][0] : all[best][0], all[best][0]].find(show);
       if (view === undefined) show(view = start);
       // Near the passage's end too little text may follow to fill the card: start further back.
       for (let i = best - 1; i >= 0 && text.offsetHeight < height; i--) {
@@ -401,11 +441,20 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       }
       card.classList.toggle('open', open);
     };
+    // Shows a quote of the written answer, [start, end) in the passage, and brings it into view.
+    card.quote = (start, end) => {
+      let all = sentences(c), best = all.findLastIndex(([s]) => s <= start);
+      if (best < 0) [all, best] = [[[start, end]], 0];
+      card.mark(all, best, [start, end]);
+      if (compact) card.open(true);
+      text.querySelector('mark').scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+    };
     card.style.setProperty('--i', rank - 1);
     card.classList.add('in');
     card.style.animationDelay = (rank - 1) * 35 + 'ms';
     card.dataset.id = c.chunk_id;
-    const grip = el('button', { className: 'grip', type: 'button' }, Object.assign(el('span', { className: 'tick' }), { innerHTML: TICK }));
+    const grip = el('button', { className: 'grip', type: 'button' }, Object.assign(el('span', { className: 'tick' }), { innerHTML: TICK }),
+      el('span', { className: 'tip', textContent: 'Drag to another rank, and your browser checks the proof again.' }));
     grip.addEventListener('pointerdown', (e) => drag(e, card));
     grip.addEventListener('keydown', (e) => shiftKey(e, card));
     card.addEventListener('pointerenter', () => point(c.chunk_id, true));
@@ -415,8 +464,9 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       el('div', { className: 'body' },
         el('div', { className: 'head' },
           el('span', { className: 'num', textContent: rank }),
-          el('a', { className: 'title', href: wikiUrl(c), target: '_blank', rel: 'noopener', textContent: c.title }),
+          title,
           el('span', { className: 'section', textContent: c.section }),
+          el('span', { className: 'cited', textContent: 'Quoted' }),
           el('span', { className: 'dist' },
             el('span', { className: 'pid', title: 'The passage\'s id in the index', textContent: '#' + c.chunk_id }), ' · ',
             el('span', { title: 'Squared distance between the 8-bit query and passage vectors', textContent: 'd² = ' + c.dist.toLocaleString() }))),
@@ -446,6 +496,160 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     }
   }
 
+  // The clipping: a passage as a scrap of its article, shown beside whatever names it (a quote of the written answer, a
+  // slot of the proof) while the pointer or the focus is on either. On a touch screen a tap shows it.
+  const clip = (() => {
+    const box = $('clip'), NARROW = 8;
+    let anchor = null, timer = 0, touch = false;
+    // What is proven about it: that the search returned it, at this rank. Not its text.
+    const status = () => {
+      const foot = box.querySelector('.clip-status');
+      if (!foot || !anchor) return;
+      const state = ['verified', 'forged', 'rejected'].find((x) => $('results').classList.contains(x)) || 'pending';
+      const n = foot.dataset.rank;
+      foot.className = 'clip-status ' + state;
+      foot.lastElementChild.replaceChildren(...{
+        verified: [el('b', { textContent: 'Proof verified.' }), ` This is result ${n} of the search`],
+        forged: [el('b', { textContent: 'List reordered.' }), ` The proof names this as result ${n}`],
+        rejected: [el('b', { textContent: 'Not vouched for.' }), ' No valid proof for these results'],
+        pending: [el('b', { textContent: 'Proof on its way.' }), ` Shown as result ${n} of the search`],
+      }[state].map(kid));
+    };
+    const hide = () => {
+      clearTimeout(timer);
+      anchor?.removeAttribute('aria-describedby');
+      anchor = null; box.hidden = true;
+    };
+    const place = () => {
+      const host = main.getBoundingClientRect(), lines = anchor.getClientRects(), first = lines[0], last = lines[lines.length - 1];
+      const h = box.offsetHeight, w = box.offsetWidth;
+      const above = last.bottom + NARROW + h > innerHeight && first.top - NARROW - h > 0;
+      box.style.left = Math.max(0, Math.min(host.width - w, last.left - host.left - 24)) + 'px';
+      box.style.top = (above ? first.top - NARROW - h : last.bottom + NARROW) - host.top + 'px';
+    };
+    // `range` of the passage is marked; `go` shows the passage in the list.
+    const show = (at, c, rank, range, go) => {
+      clearTimeout(timer);
+      if (anchor === at) return;
+      hide(); anchor = at;
+      const where = `Passage ${c.index + 1} of ${c.of}`;
+      // The passage may run past headings before what is marked: the last of them names the section.
+      const section = [...c.text.slice(0, range[0]).matchAll(/^==+\s*(.*?)\s*==+\s*$/gm)].pop()?.[1] || c.section;
+      const strip = el('div', { className: 'clip-strip' }, el('div', { className: 'clip-pages' }, el('i')), el('span', { textContent: where }));
+      strip.querySelector('i').style.top = (c.of > 1 ? 100 * c.index / (c.of - 1) : 0) + '%';
+      const foot = el('div', { className: 'clip-status' }, Object.assign(el('span', { className: 'tick' }), { innerHTML: TICK }), el('span'));
+      foot.dataset.rank = rank;
+      box.replaceChildren(el('div', { className: 'clip-paper' },
+        el('div', { className: 'clip-main' },
+          el('div', {}, el('div', { className: 'clip-title', textContent: c.title }),
+            el('div', { className: 'clip-from' }, section ? `From Wikipedia, section “${section}”` : 'From Wikipedia, introduction', el('span', { className: 'clip-where', textContent: ' · ' + where })),
+            excerpt(c, range)),
+          strip),
+        el('div', { className: 'clip-foot' }, foot,
+          el('button', { type: 'button', className: 'linkish', textContent: 'Show in list', onclick: () => { hide(); go(); } }),
+          el('a', { href: wikiUrl(c), target: '_blank', rel: 'noopener', textContent: 'See original' }))));
+      status();
+      box.hidden = false; at.setAttribute('aria-describedby', 'clip');
+      place();
+    };
+    const later = () => { clearTimeout(timer); timer = setTimeout(hide, 220); }; // time to move into the clipping
+    box.addEventListener('pointerenter', () => clearTimeout(timer));
+    box.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') later(); });
+    box.addEventListener('focusin', () => clearTimeout(timer));
+    box.addEventListener('focusout', (e) => { if (!box.contains(e.relatedTarget)) later(); });
+    addEventListener('keydown', (e) => { if (e.key === 'Escape' && anchor) hide(); });
+    addEventListener('pointerdown', (e) => {
+      touch = e.pointerType === 'touch';
+      if (anchor && !e.composedPath().some((x) => x === box || x === anchor)) hide();
+    });
+    return {
+      hide, status,
+      check() { if (anchor && !anchor.isConnected) hide(); },
+      // Gives `at` the clipping `what()` returns: [passage, rank, range]. A click goes to the passage in the list; so
+      // does a tap, if not `tap`, and otherwise it shows the clipping.
+      attach(at, what, go, { tap = true } = {}) {
+        const open = () => show(at, ...what(), go);
+        at.addEventListener('pointerenter', (e) => {
+          if (e.pointerType === 'touch' || main.classList.contains('dragging-any')) return;
+          clearTimeout(timer); timer = setTimeout(open, anchor ? 60 : 120);
+        });
+        at.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') later(); });
+        at.addEventListener('focus', () => { if (at.matches(':focus-visible')) open(); });
+        at.addEventListener('blur', later);
+        at.addEventListener('click', () => { if (touch && tap) open(); else { hide(); go(); } });
+        at.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); hide(); go(); } });
+      },
+    };
+  })();
+
+  // The written answer: a language model's, from the first results, streamed while the server proves. Its quotes are
+  // looked up in the passages shown here: those found word for word are linked to them, anything else is plain text.
+  let writing = null; // aborts the answer being written
+  const modelName = (id) => id.replace(/^.*\./, '').split('-').map((w) => (/^\d+b$/.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1))).join(' ');
+  function quoteLink(p, results, next) {
+    const f = findQuote(p.text, p.n, results.map((c) => c.text));
+    if (!f) return el('span', { textContent: p.text });
+    const c = results[f.i];
+    // The passage's own words, but for a capital that the sentence around the quote sets.
+    let words = c.text.slice(f.start, f.end).replace(/\s+/g, ' ');
+    if (words[0] !== p.text[0] && words[0].toLowerCase() === p.text[0].toLowerCase()) words = p.text[0] + words.slice(1);
+    const q = el('span', { className: 'quote', role: 'button', tabIndex: 0, textContent: words });
+    q.dataset.id = c.chunk_id;
+    q.append(el('sup', { textContent: cardsNow().indexOf(cardOf(c.chunk_id)) + 1 }));
+    clip.attach(q, () => [c, f.i + 1, [f.start, f.end]], () => cardOf(c.chunk_id)?.quote(f.start, f.end));
+    q.addEventListener('pointerenter', () => point(c.chunk_id, true));
+    q.addEventListener('pointerleave', () => point(c.chunk_id, false));
+    const stop = /[.,;:]+$/.exec(p.text); // punctuation the model took into the quote
+    return el('span', {}, q, stop && !/[.,;:]$/.test(words) && !(next && /^\s*[.,;:]/.test(next.text)) ? stop[0] : '');
+  }
+  async function writeAnswer(question, r) {
+    const { model, passages } = info.answers, results = r.results.slice(0, passages), ours = writing = new AbortController();
+    const box = $('answer'), out = $('answer-text'), note = $('answer-note');
+    box.className = 'writing'; box.hidden = false; out.hidden = false; out.replaceChildren(); note.textContent = '';
+    $('answer-label').textContent = `Answer by ${modelName(model)}`;
+    let raw = '', shown = [];
+    // Only what changed is drawn anew, so a quote can be used while the rest is still being written.
+    const draw = (done) => {
+      const parts = parseAnswer(raw, done);
+      const keys = parts.map((p, i) => JSON.stringify([p, p.open === false && parts[i + 1] ? /^\s*[.,;:]/.test(parts[i + 1].text) : 0]));
+      parts.forEach((p, i) => {
+        if (keys[i] === shown[i]) return;
+        const node = p.open === false ? quoteLink(p, results, parts[i + 1]) : el('span', { textContent: p.text });
+        if (out.children[i]) out.children[i].replaceWith(node); else out.append(node);
+      });
+      while (out.children.length > parts.length) out.lastElementChild.remove();
+      shown = keys;
+      clip.check();
+      for (const card of cardsNow()) card.classList.toggle('is-cited', !!out.querySelector(`.quote[data-id="${card.dataset.id}"]`));
+    };
+    const failed = (why) => { if (!raw.trim()) out.hidden = true; note.textContent = why; };
+    try {
+      const res = await fetch(API + '/api/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: r.proof_id, question }), signal: ours.signal });
+      if (!res.ok) return failed((await res.json()).error);
+      const reader = res.body.getReader(), text = new TextDecoder();
+      let rest = '', end = null;
+      while (!end) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const lines = (rest + text.decode(value, { stream: true })).split('\n');
+        rest = lines.pop();
+        for (const v of lines.filter(Boolean).map((l) => JSON.parse(l))) if (v.text) raw += v.text; else end = v;
+        draw(!!end);
+      }
+      if (!end || end.error) { draw(true); return failed(end ? end.error : 'The answer broke off.'); }
+      $('answer-by').hidden = false;
+      $('answer-by').textContent = `Written by ${modelName(model)} from the ${results.length < r.results.length ? `first ${results.length} results` : `${results.length} results above`}. `
+        + (out.querySelector('.quote') ? 'Each marked quote was found word for word in its result; hover over one, or tap it, to see it there. ' : '')
+        + 'The proof covers the search, not this answer.';
+    } catch (e) {
+      if (ours.signal.aborted) return;
+      console.warn('[answer]', e);
+      failed('No written answer this time.');
+    } finally {
+      if (writing === ours) { writing = null; box.classList.remove('writing'); }
+    }
+  }
+
   function showProof(r, pr, embedMs, check) {
     const p = pr.proof, t = pr.timing;
     proving.stop();
@@ -471,16 +675,16 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       el('h3', { textContent: 'Statement' }),
       el('p', { textContent: `Running the fixed-budget HNSW search (greedy descent of ${b.kg} steps, then ${b.kb} beam steps of width ${b.ef}) for the query vector below, from the index's entry point, on the committed graph of ${info.nodes.toLocaleString()} passages, yields exactly these ${b.top_k} passage ids in this order.` }),
       el('h3', { textContent: 'Public inputs' }),
-      el('p', { textContent: 'Query vector (128 bytes, computed in your browser):' }),
+      el('p', { textContent: `Query vector (128 bytes, computed in your browser with ${m.model.id}, reduced to ${m.pca.out_dim} dimensions and 8 bits per coordinate):` }),
       el('p', { className: 'mono', textContent: check.query.map((x) => x.toString(16).padStart(2, '0')).join(' ') }),
       el('p', { textContent: `Entry point: passage ${verifier.entry[0] - 1} on layer ${verifier.entry[1]} (fixed by the verifier key). Results: passages ${pr.public.top_k.map((x) => x ? x - 1 : '∅').join(', ')}.` }),
       el('h3', { textContent: 'Commitments' }),
-      el('p', { textContent: `Index commitment (SHA-256 of the verifier key, which holds the commitments to the embedding and graph tables):` }),
+      el('p', { textContent: `Index commitment (SHA-256 of the ${kb(verifier.keyBytes)} verifier key your browser checks proofs against, which holds the commitments to the embedding and graph tables):` }),
       el('p', { className: 'mono hash', textContent: verifier.commitment }),
       el('p', { textContent: `Corpus: ${m.corpus.articles.toLocaleString()} articles (${m.corpus.source}), revisions up to ${m.corpus.latest_revision.slice(0, 10)}. Merkle root over the passage texts:` }),
       el('p', { className: 'mono hash', textContent: m.chunk_tree.root }),
       el('p', {}, download),
-      el('div', { className: 'note', textContent: 'Development build. Your browser verified which passage ids the search returns. The text shown for each id comes from the server and is not yet checked against the Merkle root. The highlighted sentences are your browser\'s pick, not part of the proof.' + (info.srs === 'toy' ? ' The setup uses a development SRS with a known trapdoor, under which proofs can be forged.' : '') }),
+      el('div', { className: 'note', textContent: 'Development build. Your browser verified which passage ids the search returns. The text shown for each id comes from the server and is not yet checked against the Merkle root. The highlighted sentences are your browser\'s pick, not part of the proof.' + (info.answers ? ' The written answer is a language model\'s and not part of it either.' : '') + (info.srs === 'toy' ? ' The setup uses a development SRS with a known trapdoor, under which proofs can be forged.' : '') }),
     );
   }
 
@@ -488,7 +692,14 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
   // panel past each result. Moving a result to another rank makes a list the proof does not name; the verifier,
   // run again on what is shown, says so.
   let seal = null; // { query, proof, bytes, topK: as proved, ids: the proved passage ids }
-  const HINT = 'Drag a result by its tick to another rank, and your browser checks the proof again.';
+  // Under the slots: nothing while the order is the proved one. (How to drag shows on hovering over a tick.) In the
+  // compact list the slots are hidden, and with them the whole strip until there is something to say.
+  function orderNote(ok) {
+    const brief = !!info.answers;
+    $('named-hint').replaceChildren(...(ok ? [] : [kid('The same proof does not cover this order. '), el('button', { type: 'button', className: 'linkish', textContent: 'Put the results back', onclick: restore })]));
+    $('named').classList.toggle('brief', brief);
+    $('named').hidden = ok && brief;
+  }
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const cardsNow = () => [...$('results').querySelectorAll('.result')];
   const cardOf = (id) => $('results').querySelector(`.result[data-id="${id}"]`);
@@ -506,11 +717,11 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       li.dataset.id = id;
       li.addEventListener('pointerenter', () => point(id, true));
       li.addEventListener('pointerleave', () => point(id, false));
-      li.addEventListener('click', () => cardOf(id)?.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' }));
+      li.tabIndex = 0;
+      clip.attach(li, () => { const card = cardOf(id); return [card.passage, i + 1, card.marked()]; }, () => cardOf(id)?.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' }));
       return li;
     }));
-    $('named-hint').textContent = HINT;
-    $('named').hidden = false;
+    orderNote(true);
     renumber();
   }
   // Ranks follow the order on screen; a result that is not where the proof puts it is marked, with its slot.
@@ -522,6 +733,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       card.classList.toggle('moved', off);
       card.querySelector('.grip').setAttribute('aria-label', seal ? `Result ${i + 1}. Drag, or press the up and down arrow keys, to move it to another rank.` : `Result ${i + 1}`);
       if (seal) $('slots').children[i]?.classList.toggle('off', off);
+      for (const q of $('answer').querySelectorAll(`.quote[data-id="${card.dataset.id}"] sup`)) q.textContent = i + 1;
     });
   }
   // Moves `card` before `ref` (to the end without one); the cards that change place slide there, except `held`.
@@ -543,12 +755,11 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     await paint();
     if (seal !== s) return;
     const t0 = performance.now(), ok = verifier.verify(s.query, claimed, s.proof), took = ms(performance.now() - t0);
-    $('results').className = ok ? 'verified' : 'forged';
+    setResults(ok ? 'verified' : 'forged');
     $('badge').className = (ok ? 'badge' : 'badge bad') + ' pop';
     $('badge').textContent = ok ? '✓ Proof verified' : '✗ Proof rejected by your browser';
     $('facts').textContent = ok ? `${kb(s.bytes)} proof, checked in ${took}` : `not the proved order, checked in ${took}`;
-    if (ok) $('named-hint').textContent = HINT;
-    else $('named-hint').replaceChildren(kid('The same proof does not cover this order. '), el('button', { type: 'button', className: 'linkish', textContent: 'Put the results back', onclick: restore }));
+    orderNote(ok);
   }
   function restore() {
     if (!seal) return;
@@ -628,9 +839,25 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     $('facts').textContent = error;
   }
   function markResults(ok, why) {
-    $('results').className = ok ? 'verified' : 'rejected';
+    setResults(ok ? 'verified' : 'rejected');
+    $('answer').classList.toggle('unvouched', !ok);
     if (!ok) $('results').prepend(el('div', { className: 'rejected-note', textContent: why + ' These results are not vouched for.' }));
   }
+  // The heading of the compact list, with a switch that opens every row.
+  function listLabel(n) {
+    const all = el('button', { type: 'button', className: 'linkish', textContent: 'Open all' });
+    all.onclick = () => {
+      const on = cardsNow().some((c) => !c.classList.contains('open'));
+      cardsNow().forEach((c) => c.open(on));
+      all.textContent = on ? 'Close all' : 'Open all';
+    };
+    return el('div', { className: 'list-label' }, el('span', { className: 'named-label' }, `All ${n} passages retrieved`), all);
+  }
+  const setResults = (state) => {
+    $('results').classList.remove('pending', 'verified', 'forged', 'rejected');
+    $('results').classList.add(state);
+    clip.status();
+  };
   const skeleton = (n) => Array.from({ length: n }, () => el('div', { className: 'skel' }, el('i'), el('i'), el('i'), el('i')));
   const paint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 120)));
 
@@ -653,6 +880,7 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     busy = true; $('status').dataset.idle = '0'; ready();
     status('');
     proving.stop(); $('proof').hidden = true; seal = null;
+    writing?.abort(); $('answer').hidden = $('answer-by').hidden = true; clip.hide();
     $('results').className = ''; $('results').replaceChildren(...skeleton(3)); $('results').hidden = false;
     let r = null, step = 0; // 0: no results on screen yet, 1: results shown, 2: the proof has arrived
     try {
@@ -666,10 +894,12 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
       if (!res.ok) throw Object.assign(new Error(r.error || res.statusText), { plain: res.status === 503 });
       if (stale()) return;
       $('results').className = 'pending';
-      $('results').replaceChildren(...r.results.map((c, i) => resultCard(c, i + 1)));
+      $('results').replaceChildren(...(info.answers ? [listLabel(r.results.length)] : []), ...r.results.map((c, i) => resultCard(c, i + 1)));
+      $('results').classList.toggle('compact', !!info.answers);
       step = 1;
       proofPending(r.results.length);
       highlight(e, r.results, stale).catch((err) => console.warn('[highlight]', err)); // the results stand without it
+      if (info.answers && r.results.length) writeAnswer(text, r);
 
       // 2. The proof, once the prover gets to it.
       const pres = await fetch(API + '/api/proof/' + r.proof_id);
@@ -709,8 +939,8 @@ export function mount(host, { base = new URL('.', import.meta.url), lazy = false
     if (!info || !manifest) return;
     const m = manifest;
     $('footer').replaceChildren(
-      el('p', { textContent: `Corpus: ${m.corpus.articles.toLocaleString()} articles from ${m.corpus.source} (level 3), split into ${info.nodes.toLocaleString()} passages. Text from Wikipedia, ${m.corpus.license}; each result links to the exact revision used.` }),
-      el('p', { textContent: `Embedding: ${m.model.id}, reduced to ${m.pca.out_dim} dimensions and 8 bits per coordinate.` }));
+      el('p', { textContent: `Corpus: ${m.corpus.articles.toLocaleString()} articles from ${m.corpus.source} (level 3), split into ${info.nodes.toLocaleString()} passages. Text from Wikipedia, ${m.corpus.license}; each result links to the exact revision used.` }));
+    if (info.answers) $('footer').append(el('p', { textContent: `Written answers: the text of your question goes to our server and to Amazon Bedrock, where ${modelName(info.answers.model)} writes the answer. The search itself only sends the vector your browser computes.` }));
     if (home) $('footer').append(el('p', {}, el('a', { href: home, target: '_blank', rel: 'noopener', textContent: 'Open the demo on its own page ↗' })));
   }
 

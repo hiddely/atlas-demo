@@ -25,11 +25,10 @@ form { display: flex; gap: 8px; }
 #q:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
 #go { padding: 0 20px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); font-weight: 600; }
 #go:disabled { opacity: .45; cursor: default; }
-.under { display: flex; gap: 12px; align-items: baseline; margin: 8px 2px 0; min-height: 22px; }
-#status { flex: 1; font-size: 13px; color: var(--muted); }
+.under { margin: 8px 2px 0; }
+#status:empty { display: none; }
+#status { font-size: 13px; color: var(--muted); }
 #status.bad { color: var(--bad); }
-#commit { margin: 14px 2px 0; font-size: 13px; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
-#commit code { font: 12px var(--mono); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; word-break: break-all; }
 .linkish { background: none; border: 0; padding: 0; color: var(--link); font-size: inherit; }
 .bar { height: 3px; background: var(--line); border-radius: 2px; margin-top: 6px; overflow: hidden; }
 .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
@@ -49,8 +48,8 @@ form { display: flex; gap: 8px; }
 @keyframes nudge { 20% { transform: translateX(-6px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
 @media (prefers-reduced-motion: reduce) { .ask.nudge { animation: none; } }
 
-/* The examples: a disclosure that is open at first and folds away once a search starts. */
-.ex { margin-top: 2px; }
+/* The examples, above the box: a disclosure that is open at first and folds away once a search starts. */
+.ex { margin-bottom: 12px; }
 .ex-toggle { display: inline-flex; align-items: center; gap: 7px; background: none; border: 0; padding: 2px 0; font-size: 13px; color: var(--muted); }
 .ex-toggle:hover { color: var(--ink); }
 .ex-toggle::before { content: ''; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
@@ -62,10 +61,11 @@ form { display: flex; gap: 8px; }
 .examples { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0 2px; transition: opacity .25s, transform .4s cubic-bezier(.2,.7,.2,1); }
 .collapsed .examples { opacity: 0; transform: translateY(-6px); }
 .chip { text-align: left; font-size: 13.5px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }
+@media (max-width: 560px) { .examples { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .chip { flex: none; } .chip:last-child { order: -1; } } /* one row to swipe; a short one first, so that the next peeks out */
 .chip:hover { border-color: var(--accent); }
 
 #proof { margin-top: 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
-#proof[hidden], #results[hidden], #commit[hidden] { display: none; }
+#proof[hidden], #results[hidden] { display: none; }
 .verdict { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 16px; min-height: 52px; }
 .verdict [hidden] { display: none !important; }
 
@@ -105,6 +105,7 @@ form { display: flex; gap: 8px; }
 .slots small { font: inherit; opacity: .6; margin-right: 5px; }
 .slots li.hi { border-color: var(--accent); }
 .slots li.off { color: var(--bad); background: transparent; border-color: var(--bad); border-style: dashed; }
+.named-hint:empty { display: none; }
 .named-hint { margin: 9px 0 0; font-size: 13px; color: var(--muted); }
 #details { border-top: 1px solid var(--line); padding: 14px 16px 16px; font-size: 14px; }
 #details[hidden] { display: none; }
@@ -114,6 +115,49 @@ form { display: flex; gap: 8px; }
 .mono { font: 12px/1.5 var(--mono); color: var(--muted); }
 .mono.hash { word-break: break-all; }
 .note { background: var(--warn-bg); color: var(--warn); border-radius: 6px; padding: 8px 10px; margin-top: 12px; font-size: 13.5px; }
+
+/* The written answer. A quote found in a result carries that result's number and leads to it. */
+#answer { margin-top: 22px; }
+#answer[hidden], #answer-text[hidden] { display: none; }
+#answer-text { margin: 6px 0 0; font: 18px/1.65 var(--serif); overflow-wrap: anywhere; }
+.writing #answer-text { min-height: 5em; }
+.writing #answer-text::after { content: ''; display: inline-block; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: var(--accent); animation: blink 1s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: .2; } }
+#answer-note:empty, #answer-by[hidden] { display: none; }
+#answer-note { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+#answer-by { margin: 24px 0 0; font-size: 13px; color: var(--muted); }
+.quote { cursor: pointer; background: var(--mark); border-radius: 2px; padding: 1px 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.quote:hover, .quote:focus-visible, .quote[aria-describedby] { outline: none; box-shadow: 0 2px 0 var(--ink); }
+.quote sup { font: 600 11px/1 var(--mono); color: var(--muted); margin-left: 2px; padding-right: 2px; }
+#answer.unvouched #answer-text { opacity: .4; }
+
+/* The clipping: a passage as a scrap torn from its article. The shadow sits outside the torn shape. */
+.atlas { position: relative; }
+.clip { position: absolute; z-index: 10; width: min(620px, 100%); filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .22)) drop-shadow(0 10px 24px rgba(0, 0, 0, .22)); animation: slidein .16s ease-out; }
+.clip[hidden] { display: none; }
+.clip-paper { background: var(--panel); padding-top: 6px;
+  clip-path: polygon(0 7px, 12% 1px, 31% 6px, 52% 2px, 74% 7px, 100% 1px, 100% calc(100% - 6px), 83% 100%, 60% calc(100% - 5px), 38% calc(100% - 1px), 17% calc(100% - 6px), 0 100%); }
+.clip-main { display: grid; grid-template-columns: 1fr 78px; gap: 22px; padding: 16px 22px 14px 26px; }
+.clip-title { font: 400 25px/1.2 var(--serif); padding-bottom: 7px; border-bottom: 1px solid var(--muted); }
+.clip-from { margin-top: 7px; font-size: 13px; color: var(--muted); }
+.clip-text { margin: 10px 0 0; font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
+.clip-text mark { color: inherit; background: var(--mark); padding: 2px 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+/* Where in its article the passage is. */
+.clip-strip { padding-top: 4px; text-align: center; font-size: 12.5px; line-height: 1.35; color: var(--muted); }
+.clip-pages { position: relative; width: 42px; height: 128px; margin: 0 auto 10px; border: 1px solid var(--line); background: repeating-linear-gradient(var(--panel) 0 2px, var(--line) 2px 4px); }
+.clip-pages i { position: absolute; left: -5px; right: -5px; height: 6px; margin-top: -3px; background: var(--accent); }
+.clip-where { display: none; }
+.clip-foot { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; padding: 10px 22px 15px 26px; font-size: 13.5px; background: var(--accent-bg); }
+.clip-status { display: flex; align-items: center; gap: 9px; margin-right: auto; }
+.clip-status b { color: var(--accent); }
+.clip-status .tick circle { fill: none; }
+.clip-status.verified .tick circle { fill: var(--accent); stroke: var(--accent); stroke-dasharray: none; }
+.clip-status.verified .tick .yes { stroke-dashoffset: 0; stroke: var(--panel); }
+.clip-status.rejected b, .clip-status.forged b { color: var(--bad); }
+.clip-status.rejected .tick circle, .clip-status.forged .tick circle { stroke: var(--bad); stroke-dasharray: none; }
+.clip-status.rejected .tick .no, .clip-status.forged .tick .no { opacity: 1; }
+.clip-foot .linkish { text-decoration: underline; }
+@media (max-width: 560px) { .clip-main { grid-template-columns: 1fr; padding: 14px 18px 12px; } .clip-strip { display: none; } .clip-where { display: inline; } .clip-foot { padding: 10px 18px 14px; } .clip-title { font-size: 22px; } }
 
 #results { margin-top: 22px; }
 /* Results load: plain grey placeholders. */
@@ -134,6 +178,11 @@ form { display: flex; gap: 8px; }
 .grip { position: relative; z-index: 1; display: block; width: 28px; margin: 0; padding: 22px 11px 14px 0; background: none; border: 0; border-radius: 6px; cursor: default; touch-action: none; }
 .grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #results.verified .grip, #results.forged .grip { cursor: grab; }
+/* What a tick is for, on hovering over it. */
+.tip { position: absolute; left: 0; bottom: calc(100% - 4px); width: max-content; max-width: min(300px, 80vw); padding: 6px 10px; border-radius: 6px; text-align: left;
+       font: 13px/1.4 var(--sans); color: var(--bg); background: var(--ink); pointer-events: none; visibility: hidden; opacity: 0; transition: opacity .15s; }
+#results.verified .grip:hover .tip, #results.verified .grip:focus-visible .tip { visibility: visible; opacity: 1; transition-delay: .2s; }
+#results .dragging .tip { visibility: hidden !important; }
 .tick { display: block; width: 17px; height: 17px; transition: transform .15s; }
 .tick svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .tick circle { fill: var(--bg); stroke: var(--line); stroke-width: 1.4; stroke-dasharray: 2.2 2; transition: fill .25s, stroke .25s; }
@@ -186,8 +235,31 @@ form { display: flex; gap: 8px; }
 .actions .where { margin-left: auto; }
 footer { margin-top: 44px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 footer p { margin: 0 0 6px; }
+/* Under a written answer: one line per passage, so that all of them are in view; each opens in place. */
+.named.brief .named-label, .named.brief .slots { display: none; }
+.named.brief .named-hint { margin: 0; }
+.list-label { display: flex; align-items: baseline; gap: 12px; padding: 0 0 6px 28px; font-size: 13px; }
+.list-label .linkish { margin-left: auto; white-space: nowrap; }
+.cited { display: none; }
+.compact .is-cited .cited { display: inline; font-size: 12px; line-height: 1.5; padding: 0 7px; border-radius: 4px; background: var(--mark); }
+.compact .grip { padding: 10px 11px 9px 0; }
+.compact .result:first-of-type::before, .compact .result:first-of-type::after { top: -48px; }
+.compact .result:last-of-type::before, .compact .result:last-of-type::after { height: 19px; }
+.compact .result:first-of-type:last-of-type::before, .compact .result:first-of-type:last-of-type::after { height: 67px; }
+.compact button.title { flex: none; max-width: 75%; overflow: hidden; text-overflow: ellipsis; background: none; border: 0; padding: 0; text-align: left; font: 600 17px/22px var(--serif); }
+.compact button.title:hover, .compact button.title:focus-visible { text-decoration: underline; outline: none; }
+.compact .result > .body { padding: 7px 0; }
+.compact .result.open > .body { padding-bottom: 14px; }
+.compact .result:not(.open) > .body { display: flex; align-items: baseline; gap: 12px; }
+.compact .result:not(.open) .head { flex: 0 1 auto; min-width: 0; max-width: 62%; flex-wrap: nowrap; white-space: nowrap; }
+.compact .result:not(.open) .section { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.compact .result:not(.open) .text { flex: 1 1 0; min-width: 0; -webkit-line-clamp: 1; margin: 0; font: 13.5px/22px var(--sans); cursor: pointer; color: var(--muted); }
+.compact .result:not(.open) .text * { color: inherit; }
+.compact .result:not(.open) .text mark { background: none; }
+.compact .result:not(.open) .actions, .compact .result:not(.open) .dist { display: none; }
+@media (max-width: 560px) { .compact .result:not(.open) .head { max-width: none; flex: 1; } .compact .result:not(.open) .text { display: none; } .compact .result:not(.open) .cited { margin-left: auto; } }
 /* Narrow lines: two more of them, so that most highlighted sentences fit. */
-@media (max-width: 560px) { .result:not(.open) .text { -webkit-line-clamp: 5; } }
+@media (max-width: 560px) { #results:not(.compact) .result:not(.open) .text { -webkit-line-clamp: 5; } }
 @media (max-width: 560px) { .steps { grid-template-columns: repeat(2, 1fr); } .steps div:nth-child(2) { border-right: 0; } .steps div:nth-child(-n+2) { border-bottom: 1px solid var(--line); } }
 
 /* Inside another page: a framed card in the widget's own type, whatever the page around it uses. */

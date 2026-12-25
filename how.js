@@ -667,7 +667,7 @@ export function init(root, info) {
       html('p', '', `A valid proof tells you that the server returned the top <i>k</i> passage IDs from this bounded search. HNSW is approximate, so the graph may still contain a closer passage that the search never visited.`),
       html('p', '', `The diagram shows the circuit for the Wikipedia index. Each of the ${big.kg} greedy steps takes <i>M</i> + 3 rows. Each of the ${big.kb} beam steps takes max(<i>ef</i>, 2<i>M</i>) + 2. Including the final results, every query uses ${total.toLocaleString()} of the circuit’s 2<sup>${k}</sup> rows.`),
       html('p', '', `When the server builds the index, it commits to the tables of node IDs, links and vectors. The circuit checks each read against those commitments using <b>cq lookups</b>. After a one-time preprocessing pass, the cost of proving a lookup is independent of the table size. For a fixed graph degree and beam width, the work per query depends on the step budgets and vector dimension.`),
-      html('p', '', `The verification key contains the table commitments. Its SHA-256 hash is the <b>index commitment</b> on the search page. The public inputs are the query vector, the entry point and the top <i>k</i> IDs. The proof reveals neither the search path nor the distances along it.`),
+      html('p', '', `The verification key contains the table commitments. Its SHA-256 hash is the <b>index commitment</b>, shown under “What was proved?” on the search page. The public inputs are the query vector, the entry point and the top <i>k</i> IDs. The proof reveals neither the search path nor the distances along it.`),
     ]));
   }
 }
